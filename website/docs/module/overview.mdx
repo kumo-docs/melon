@@ -160,7 +160,7 @@ When initialization fails, Registry stops initializing subsequent modules and re
 
 Finalization follows the reverse initialization order, ensuring that dependent modules are finalized before the modules they depend on.
 
-See [Module Lifecycle](./lifecycle.md) for details.
+See [Module Lifecycle](./lifecycle.mdx) for details.
 
 ## Module Execution
 
@@ -183,7 +183,7 @@ This separates three decisions:
 
 The framework controls request processing and module invocation. Individual modules implement their own operations without taking ownership of the overall execution flow.
 
-See [Execution and Phases](./phases.md) for details.
+See [Execution and Phases](./phases.mdx) for details.
 
 ## Configuration Changes
 
@@ -198,7 +198,7 @@ The process has two stages:
 
 This ensures that all modules validate a configuration transition before any module applies it.
 
-See [Configuration Changes](./configuration.md) for details.
+See [Configuration Changes](../configure.mdx) for details.
 
 ## Foundation Layer and Higher-Level Modules
 
@@ -237,9 +237,9 @@ Not every function or helper needs to become a module. A module should represent
 
 ## Where to Go Next
 
-- [Module and Registry](./registry.md) — Understand the module contract, registration, dependencies, and Registry responsibilities.
-- [Execution and Phases](./phases.md) — Learn how modules participate in HTTP request processing.
-- [Module Lifecycle](./lifecycle.md) — Understand initialization, failure handling, and finalization.
-- [Module Types](./types.md) — Explore functional module interfaces and participation modes.
-- [Developing Modules](./developing.md) — Implement and integrate custom modules.
+- [Module and Registry](./registry.mdx) — Understand the module contract, registration, dependencies, and Registry responsibilities.
+- [Execution and Phases](./phases.mdx) — Learn how modules participate in HTTP request processing.
+- [Module Lifecycle](./lifecycle.mdx) — Understand initialization, failure handling, and finalization.
+- [Module Types](./types.mdx) — Explore functional module interfaces and participation modes.
+- [Developing Modules](./developing.mdx) — Implement and integrate custom modules.
 

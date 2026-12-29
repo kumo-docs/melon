@@ -1,30 +1,23 @@
-import {themes as prismThemes} from 'prism-react-renderer';
-import type {Config} from '@kumodocs/types';
+
+import * as themes from 'prism-react-renderer';
+import type { Config } from '@kumodocs/types';
 import type * as Preset from '@kumodocs/preset-classic';
 
-// This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
+// This runs in Node.js - Don't use client-side code here.
 
 const config: Config = {
   title: 'Melon',
-  tagline: 'Dinosaurs are cool',
+  tagline: 'A modular Go web framework',
   favicon: 'brand/favicon/favicon.ico',
 
-  // Set the production url of your site here
-  url: 'https://your-kumodocs-site.example.com',
-  // Set the /<baseUrl>/ pathname under which your site is served
-  // For GitHub pages deployment, it is often '/<projectName>/'
+  url: 'https://melon.docs.kumose.cc',
   baseUrl: '/',
 
-  // GitHub pages deployment config.
-  // If you aren't using GitHub pages, you don't need these.
-  organizationName: 'meta', // Usually your GitHub org/user name.
-  projectName: 'Melon Docs', // Usually your repo name.
+  organizationName: 'kumo-docs',
+  projectName: 'melon',
 
   onBrokenLinks: 'throw',
 
-  // Even if you don't use internationalization, you can use this field to set
-  // useful metadata like html lang. For example, if your site is Chinese, you
-  // may want to replace "en" with "zh-Hans".
   i18n: {
     defaultLocale: 'en',
     locales: ['en'],
@@ -36,10 +29,7 @@ const config: Config = {
       {
         docs: {
           sidebarPath: undefined,
-          // Please change this to your repo.
-          // Remove this to remove the "edit this page" links.
-          editUrl:
-            'https://github.com/kumo-docs/kumodocs/tree/main/packages/create-kumodocs/templates/shared/',
+          editUrl: 'https://github.com/kumo-docs/melon/edit/master/website/',
         },
         blog: {
           showReadingTime: true,
@@ -47,11 +37,7 @@ const config: Config = {
             type: ['rss', 'atom'],
             xslt: true,
           },
-          // Please change this to your repo.
-          // Remove this to remove the "edit this page" links.
-          editUrl:
-            'https://github.com/kumo-docs/kumodocs/tree/main/packages/create-kumodocs/templates/shared/',
-          // Useful options to enforce blogging best practices
+          editUrl: 'https://github.com/kumo-docs/melon/edit/master/website/blog/',
           onInlineTags: 'warn',
           onInlineAuthors: 'warn',
           onUntruncatedBlogPosts: 'warn',
@@ -64,12 +50,11 @@ const config: Config = {
   ],
 
   themeConfig: {
-    // Replace with your project's social card
     image: 'img/kumodocs-social-card.jpg',
     navbar: {
-      title: 'Melon Docs',
+      title: 'Melon',
       logo: {
-        alt: 'Kumodocs',
+        alt: 'Melon',
         src: 'brand/logo/full-color.svg',
         srcDark: 'brand/logo/full-color-white.svg',
       },
@@ -78,17 +63,11 @@ const config: Config = {
           type: 'docSidebar',
           sidebarId: 'defaultSidebar',
           position: 'left',
-          label: 'Tutorial',
+          label: 'Documentation',
         },
-        {to: '/blog', label: 'Blog', position: 'left'},
+        { to: '/blog', label: 'Blog', position: 'left' },
         {
-          href: '/AGENTS.md',
-          label: 'Agent Guide ↗',
-          position: 'right',
-          className: 'navbar__link--agent-guide',
-        },
-        {
-          href: 'https://github.com/kumo-docs/kumodocs',
+          href: 'https://github.com/kumo-docs/melon',
           label: 'GitHub',
           position: 'right',
         },
@@ -98,11 +77,11 @@ const config: Config = {
       style: 'dark',
       links: [
         {
-          title: 'Docs',
+          title: 'Documentation',
           items: [
             {
-              label: 'Tutorial',
-              to: '/docs/intro',
+              label: 'Overview',
+              to: '/docs/overview',
             },
           ],
         },
@@ -110,38 +89,17 @@ const config: Config = {
           title: 'Community',
           items: [
             {
-              label: 'Stack Overflow',
-              href: 'https://stackoverflow.com/questions/tagged/kumodocs',
-            },
-            {
-              label: 'Discord',
-              href: 'https://discordapp.com/invite/kumodocs',
-            },
-            {
-              label: 'X',
-              href: 'https://x.com/kumodocs',
-            },
-          ],
-        },
-        {
-          title: 'More',
-          items: [
-            {
-              label: 'Blog',
-              to: '/blog',
-            },
-            {
               label: 'GitHub',
-              href: 'https://github.com/kumo-docs/kumodocs',
+              href: 'https://github.com/kumo-docs/melon',
             },
           ],
         },
       ],
-      copyright: `Copyright © ${new Date().getFullYear()} My Project, Inc. Built with Kumodocs.`,
+      copyright: `Copyright © ${new Date().getFullYear()} Kumo. Built with Kumodocs.`,
     },
     prism: {
-      theme: prismThemes.github,
-      darkTheme: prismThemes.dracula,
+      theme: themes.github,
+      darkTheme: themes.dracula,
     },
   } satisfies Preset.ThemeConfig,
 };

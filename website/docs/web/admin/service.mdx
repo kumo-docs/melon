@@ -22,7 +22,7 @@ Open web browser and types URL: http://localhost:8088/ you can see `Welcome to A
 
 ## 请求统计信息
 
-Access `http://localhost:8088/qps`: 
+Access `http://localhost:8088/qps`:
 
 ![](./img/monitoring.png)
 
@@ -38,7 +38,7 @@ How can I use the statistics? Add statistics like this:
 
 Get statistics information:
 
-	admin.StatisticsMap.GetMap(os.Stdout)	
+	admin.StatisticsMap.GetMap(os.Stdout)
 
 Here is the output:
 
@@ -48,7 +48,7 @@ Here is the output:
 	| /api/user                                         | DELETE     |  1               | 1.40us           | 1.40us           | 1.40us           | 1.40us           |
 	| /api/admin                                        | POST       |  1               | 14.00us          | 14.00us          | 14.00us          | 14.00us          |
 	| /api/user/astaxie                                 | POST       |  1               | 12.00us          | 12.00us          | 12.00us          | 12.00us          |
-	| /api/user/xiemengjun                              | POST       |  1               | 13.00us          | 13.00us          | 13.00us          | 13.00us          |	
+	| /api/user/xiemengjun                              | POST       |  1               | 13.00us          | 13.00us          | 13.00us          | 13.00us          |
 
 
 ## Profiling
@@ -136,11 +136,11 @@ Profile provides a easy entry point for you to debug the application. It uses th
   	#	0x189c3	stoplockedm+0x83	/Users/astaxie/go/src/pkg/runtime/proc.c:1049
   	#	0x1969b	runtime.gosched0+0x8b	/Users/astaxie/go/src/pkg/runtime/proc.c:1382
   	#	0x2618b	runtime.mcall+0x4b	/Users/astaxie/go/src/pkg/runtime/asm_amd64.s:178
-  	
+
   	1 @ 0x17f68 0x183c7 0x170bc 0x196c0
   	#	0x183c7	newm+0x27		/Users/astaxie/go/src/pkg/runtime/proc.c:896
   	#	0x170bc	runtime.main+0x3c	/Users/astaxie/go/src/pkg/runtime/proc.c:191
-  	
+
   	1 @
 
 - lookup block
@@ -166,7 +166,7 @@ Profile provides a easy entry point for you to debug the application. It uses th
 
   Check GC status:
 
-  	NumGC:2 Pause:54.54us Pause(Avg):170.82us Overhead:177.49% Alloc:248.97K Sys:3.88M Alloc(Rate):1.23G/s Histogram:287.09us 287.09us 287.09us 
+  	NumGC:2 Pause:54.54us Pause(Avg):170.82us Overhead:177.49% Alloc:248.97K Sys:3.88M Alloc(Rate):1.23G/s Histogram:287.09us 287.09us 287.09us
 
 ## Health Check
 
@@ -201,7 +201,7 @@ It will return the database status accordingly.
 
 ## 定时任务
 
-The user needs to have added [Timed Tasks](../../task/README.md) to the application in order to perform the corresponding task checks and manually triggered tasks.
+The user needs to have added [Timed Tasks](../../task.mdx) to the application in order to perform the corresponding task checks and manually triggered tasks.
 
 - `http://localhost:8088/task`
 - or: `http://localhost:8088/task?taskname=task name`

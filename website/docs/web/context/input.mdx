@@ -7,7 +7,7 @@ lang: en-US
 
 In general, processing input relies heavily on the methods provided by the `Controller`. And specific inputs can be found in:
 
-- Path variable: refer to [router](../router/router_rule.md)
+- Path variable: refer to [router](../router/router_rule.mdx)
 - Query parameter
 - Body: To read data from the request body, int most cases setting `BConfig.CopyRequestBody` to `true` is enough. If you create more than one `web.Server`, then you must set `CopyRequestBody` to `true` in each `Server` instance
 
@@ -127,7 +127,7 @@ In the early days, Melon also had a method similar to `BindForm`: `ParseForm(obj
 
 ## Path Variable
 
-Refer [Path Variable Router ](../router/router_rule.md)
+Refer [Path Variable Router ](../router/router_rule.mdx)
 
 ## Historical Bind methods
 
@@ -161,5 +161,5 @@ this.Ctx.Input.Bind(&user, "user")  //user =={Name:"astaxie"}
 
 ## Reference
 
-- [Path Variable Router](../router/router_rule.md)
-- [File Handling](../file/README.md)
+- [Path Variable Router](../router/router_rule.mdx)
+- [File Handling](file.mdx)

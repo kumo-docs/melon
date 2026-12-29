@@ -80,6 +80,6 @@ func (ctrl UserController) AddUser(ctx *context.Context) {
 
 ## Reference
 
-[route rules](../router_rule.md)
+[route rules](../router_rule.mdx)
 
-[namespace](../namespace.md)
+[namespace](../namespace.mdx)

@@ -1,15 +1,14 @@
-import {useState, type ReactNode} from 'react';
+import type { ReactNode } from 'react';
 import Link from '@kumodocs/Link';
-import useBaseUrl from '@kumodocs/useBaseUrl';
 import useKumodocsContext from '@kumodocs/useKumodocsContext';
-import {useDocsData} from '@kumodocs/plugin-content-docs/client';
+import { useDocsData } from '@kumodocs/plugin-content-docs/client';
 import Layout from '@theme/Layout';
 import Heading from '@theme/Heading';
 import HomepageFeatures from '@site/src/components/HomepageFeatures';
-import type {PropSidebar} from '@kumodocs/plugin-content-docs';
+import type { PropSidebar } from '@kumodocs/plugin-content-docs';
 import styles from './index.module.css';
 
-function SidebarItems({items}: {items?: PropSidebar}) {
+function SidebarItems({ items }: { items?: PropSidebar }) {
   if (!items?.length) {
     return null;
   }
@@ -72,23 +71,7 @@ function DocumentationIndex(): ReactNode {
 }
 
 function HomepageHeader(): ReactNode {
-  const {siteConfig} = useKumodocsContext();
-  const agentGuide = useBaseUrl('/AGENTS.md');
-  const [copyState, setCopyState] = useState('');
-
-  async function copyAgentGuide() {
-    try {
-      const response = await fetch(agentGuide);
-      if (!response.ok) {
-        throw new Error(`Failed to load Agent guide: ${response.status}`);
-      }
-      const content = await response.text();
-      await navigator.clipboard.writeText(content);
-      setCopyState('Copied!');
-    } catch {
-      setCopyState('Copy failed');
-    }
-  }
+  const { siteConfig } = useKumodocsContext();
 
   return (
     <header className={styles.hero}>
@@ -100,15 +83,9 @@ function HomepageHeader(): ReactNode {
           <div className={styles.actions}>
             <Link
               className="button button--primary button--lg"
-              to="/docs/intro">
+              to="/docs/overview">
               Get Started <span aria-hidden="true">→</span>
             </Link>
-            <button
-              type="button"
-              className={styles.agentLink}
-              onClick={copyAgentGuide}>
-              {copyState || 'Copy Agent Guide'}
-            </button>
           </div>
         </div>
         <div className={styles.commandPanel}>
@@ -128,7 +105,7 @@ function HomepageHeader(): ReactNode {
 }
 
 export default function Home(): ReactNode {
-  const {siteConfig} = useKumodocsContext();
+  const { siteConfig } = useKumodocsContext();
 
   return (
     <Layout title={siteConfig.title} description={siteConfig.tagline}>

@@ -56,7 +56,7 @@ You can accessing these URLs:
 
 The rule for these addresses can be summarized as concat. For example, in this example our `namespace` is prefixed with `v1`, so it is a `v1` segment before the registered route.
 
-Notice that inside the `main` function, we use a different way to register routes. It can be said that either [functional route registration](./functional_style/README.md) or [controller route registration](./ctrl_style/README.md) is OK for `namespace`. 
+Notice that inside the `main` function, we use a different way to register routes. It can be said that either [functional route registration](./functional_style/README.md) or [controller route registration](./ctrl_style/README.md) is OK for `namespace`.
 
 ## Nested Namespace
 
@@ -155,7 +155,7 @@ func main() {
 
 Currently, `namespace` has limited support for `filter`, only `before` and `after`.
 
-More details refer to [Filter](../filter/README.md)
+More details refer to [Filter](../filter.mdx)
 
 ## NSInclude
 
@@ -178,11 +178,11 @@ func init() {
 }
 ```
 
-Notice that our `GoodsController` here is necessarily a `Controller` that annotates routes and has been generated using the [`bee` command](./bee/README.md) to generate the annotated routes.
+Notice that our `GoodsController` here is necessarily a `Controller` that annotates routes and has been generated using the `melon` to generate the annotated routes.
 
 ## Reference
 
 [functional style](./functional_style/README.md)
 [controller style](./ctrl_style/README.md)
-[filter](../filter/README.md)
+[filter](../filter.mdx)
 [annotate/comment routes](./ctrl_style/README.md)

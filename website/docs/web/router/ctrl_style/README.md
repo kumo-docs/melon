@@ -5,7 +5,7 @@ lang: en-US
 
 # Controller Style Router
 
-[Controller API](controller.md)
+[Controller API](controller.mdx)
 
 ## Basic Usage
 
@@ -58,7 +58,7 @@ func (u UserController) HelloWorldNoPtr() {
 }
 ```
 
-The general convention is to use a pointer receiver, but this is not mandatory. For a discussion of receivers, see[choose receiver](../../../qa/choose_func_recever_for_web.md)
+The general convention is to use a pointer receiver, but this is not mandatory. For a discussion of receivers, see[choose receiver](../../../qa/choose_func_recever_for_web.mdx)
 
 ### Controller Name
 
@@ -322,8 +322,8 @@ func main() {
 
 ## Reference
 
-[check routes](../router_tree.md)
+[check routes](../router_tree.mdx)
 
-[choose receiver](../../../qa/choose_func_recever_for_web.md)
-[Controller API](controller.md)
-[route rules](../router_rule.md)
+[choose receiver](../../../qa/choose_func_recever_for_web.mdx)
+[Controller API](controller.mdx)
+[route rules](../router_rule.mdx)

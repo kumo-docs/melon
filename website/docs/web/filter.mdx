@@ -150,7 +150,7 @@ web.InsertFilter("/*", web.BeforeRouter, FilterUser)
 
 Be aware that to access the `Session` method, the `pos` parameter cannot be set to `BeforeStatic`.
 
-More details for `pattern` refer [router](./../router/router_rule.md)
+More details for `pattern` refer [router](./router/router_rule.mdx)
 
 ## Update Existing Router
 
@@ -515,8 +515,8 @@ This is experimental in nature, we try to support controlling `session` in diffe
 	web.InsertFilterChain("/need/session/path", session.Session(websession.ProviderMemory))
 ```
 
-More details refer [session](../session/README.md)
+More details refer [session](./session.mdx)
 
 ## Reference
 
-- [Router](./../router/router_rule.md)
+- [Router](./router/router_rule.mdx)
