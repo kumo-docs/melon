@@ -1,0 +1,78 @@
+---
+title: Overview
+description: Overview of the Melon Go application framework.
+---
+
+
+# Melon
+
+Melon is a Go application framework for building web applications and backend services. It provides an HTTP application layer, modular application composition, configuration management, and reusable infrastructure components.
+
+Repository: [github.com/kumo-go/melon](https://github.com/kumo-go/melon)
+
+## Architecture
+
+Melon is organized into several major packages:
+
+| Package | Responsibility |
+|---|---|
+| `web` | HTTP servers, routing, controllers, request handling, middleware, sessions, and web application integration |
+| `module` | Module registration, dependency resolution, lifecycle management, and execution coordination |
+| `config` | Application configuration |
+| `core` | Shared infrastructure and framework utilities |
+| `client` | Client-side infrastructure, including cache implementations |
+| `task` | Task-related functionality |
+
+These packages provide the foundation for composing applications from reusable components.
+
+## Modular Application Architecture
+
+The `module` package provides the common foundation for application modules.
+
+A module declares its identity, dependencies, lifecycle callbacks, and configuration behavior. Modules are managed centrally through a registry rather than initializing and coordinating themselves independently.
+
+The registry is responsible for:
+
+- Registering modules and validating their identities.
+- Resolving dependencies and determining initialization order.
+- Initializing modules in dependency order.
+- Finalizing initialized modules in reverse order.
+- Coordinating configuration validation and application.
+
+This provides a consistent lifecycle for application components and makes their dependencies explicit.
+
+## Web Application Modules
+
+The `web` package builds on the module foundation.
+
+A `WebModule` combines the common module lifecycle with web capabilities, including:
+
+- Controllers and route declarations.
+- Request filters and filter chains.
+- HTTP middleware.
+
+After module initialization, the web server discovers registered web modules and mounts their declared capabilities.
+
+This allows web functionality to be organized into independent application modules while retaining the existing HTTP server and routing capabilities.
+
+## Configuration Integration
+
+Melon integrates with [KConfig](https://github.com/kumo-go/kconfig) for application configuration.
+
+Modules can participate in configuration changes through a unified trigger mechanism. The registry coordinates configuration validation and application across registered modules in dependency order.
+
+This keeps configuration lifecycle management consistent across application components.
+
+## Status Handling
+
+Melon uses [Status](https://github.com/kumo-go/status) for structured operation results.
+
+Framework APIs can return explicit status values, allowing callers to distinguish successful operations from failures without relying on ad hoc error handling conventions.
+
+## Development Direction
+
+Melon is evolving its application architecture around explicit modules and lifecycle management.
+
+The module system provides the foundation for organizing application functionality. The web layer builds on that foundation, allowing HTTP applications to adopt modular composition incrementally while retaining existing framework capabilities.
+
+The repository contains both established framework functionality and newer modular architecture work. Documentation should describe the APIs and behavior implemented in the current source rather than assuming that every legacy subsystem has already been redesigned.

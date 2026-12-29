@@ -1,0 +1,496 @@
+---
+title: Configure Module
+description: Configure Melon applications with KConfig, environment variables, configuration sources, and module triggers.
+---
+
+# Configure Module
+
+Melon uses [KConfig](https://github.com/kumo-go/kconfig) as its configuration foundation. The `config` package provides Melon's default application configuration, while the Web layer integrates KConfig through `web.ApplicationConfig`.
+
+KConfig separates configuration loading, reading, writing, and publication. It supports multiple configuration formats and sources, environment variable overrides, typed access, and configuration change triggers.
+
+## Configuration Architecture
+
+Melon's configuration architecture consists of three parts:
+
+| Component | Responsibility |
+|---|---|
+| `github.com/kumo-go/kconfig` | Configuration management, parsing, typed access, environment bindings, and configuration observation |
+| `github.com/kumo-go/melon/config` | Melon's application configuration structure and embedded defaults |
+| `web.ApplicationConfig` | The Web application's configuration manager and module configuration integration |
+
+KConfig maintains separate background and online configurations:
+
+- **Background** is the configuration baseline used when loading and preparing configuration.
+- **Online** is the currently published configuration used by the application.
+- **Observed** represents the last successfully loaded configuration input.
+
+Configuration changes are validated and applied before the new configuration is published online.
+
+## Default Application Configuration
+
+Melon provides a default application configuration through the `config` package.
+
+The default configuration is embedded in `config/meego.toml`. It defines application, HTTP listener, Web, session, and logging settings.
+
+The default application configuration is represented by `config.Config`:
+
+```go
+type Config struct {
+    AppName             string
+    RunMode             string
+    RouterCaseSensitive bool
+    RecoverPanic        bool
+    CopyRequestBody     bool
+    EnableGzip          bool
+    EnableErrorsShow    bool
+    EnableErrorsRender  bool
+    ServerName          string
+    MaxMemory           int64
+    MaxUploadSize       int64
+
+    Listen    Listen
+    WebConfig WebConfig
+    Log       LogConfig
+}
+```
+
+The configuration also contains nested structures for listener settings, Web behavior, sessions, and logging.
+
+### Customizing the Embedded Defaults
+
+Applications can replace the embedded default configuration by assigning their own TOML content to `config.GlobalBBackGroupConf`.
+
+```go
+package main
+
+import (
+    "github.com/kumo-go/melon/config"
+)
+
+func init() {
+    config.GlobalBBackGroupConf = `
+app_name = "my-application"
+run_mode = "prod"
+
+[listen]
+enable_http = true
+http_port = 9090
+`
+}
+```
+
+When `GlobalBBackGroupConf` is not set, Melon uses its embedded `meego.toml`.
+
+## Application Configuration
+
+The Web package exposes the application configuration manager:
+
+```go
+var ApplicationConfig *kconfig.Manager
+```
+
+It is initialized by Melon and integrated with the module system.
+
+By default, Melon looks for the application configuration file at:
+
+```text
+manifest/melon_app.toml
+```
+
+The path can be changed through `web.AppConfigPath` before calling `web.InitMelonModule`.
+
+During background configuration initialization, Melon resolves the application configuration path and loads the configuration file. If the file does not exist, it uses the embedded default configuration.
+
+The resolved settings are decoded into `web.BConfig`, which provides the Web application with its effective configuration.
+
+### Finding the Configuration File
+
+Use `FindAppConfig` to locate configuration files:
+
+```go
+paths, st := web.FindAppConfig()
+if !st.Ok() {
+    panic(st)
+}
+
+for _, path := range paths {
+    println(path)
+}
+```
+
+When no search paths are provided, the current working directory is used.
+
+### Reading Application Configuration
+
+Read configuration through the manager's read-only views.
+
+```go
+online := web.ApplicationConfig.Online()
+
+appName, st := online.GetString("app_name")
+if !st.Ok() {
+    panic(st)
+}
+
+httpPort, st := online.GetInt("listen.http_port")
+if !st.Ok() {
+    panic(st)
+}
+```
+
+For application code that needs Melon's structured Web configuration, use `web.BConfig`.
+
+## Configuration Formats
+
+KConfig provides format-specific codecs through its encoding registry. Configuration format is represented by `identity.ConfigType`.
+
+Common formats include:
+
+- TOML
+- YAML
+- JSON
+- INI
+- Properties
+- HCL
+- Dotenv
+- XML
+
+Melon's embedded default configuration uses TOML.
+
+The format is determined by the configuration identity or explicitly supplied when loading configuration text.
+
+### TOML
+
+The default Melon configuration uses TOML:
+
+```toml
+app_name = "my-application"
+run_mode = "dev"
+
+[listen]
+enable_http = true
+http_addr = "127.0.0.1"
+http_port = 8080
+
+[web]
+auto_render = true
+enable_xsrf = false
+
+[log]
+access_logs = false
+```
+
+### YAML
+
+```yaml
+app_name: my-application
+run_mode: dev
+
+listen:
+  enable_http: true
+  http_addr: 127.0.0.1
+  http_port: 8080
+
+web:
+  auto_render: true
+  enable_xsrf: false
+```
+
+### JSON
+
+```json
+{
+  "app_name": "my-application",
+  "run_mode": "dev",
+  "listen": {
+    "enable_http": true,
+    "http_addr": "127.0.0.1",
+    "http_port": 8080
+  },
+  "web": {
+    "auto_render": true,
+    "enable_xsrf": false
+  }
+}
+```
+
+## Loading Configuration
+
+KConfig supports loading configuration from local files, strings, and external configuration sources.
+
+### Loading a Local File
+
+```go
+conf := kconfig.NewManager("background", "application")
+
+if st := conf.LoadLocalFile("config/app.yaml"); !st.Ok() {
+    panic(st)
+}
+
+online := conf.Online()
+```
+
+`LoadLocalFile` determines the configuration format from the file identity and loads it through the local file observer.
+
+### Loading Configuration Text
+
+Use `LoadString` when configuration content is already available in memory.
+
+```go
+conf := kconfig.NewManager("background", "application")
+
+content := `
+app_name = "my-application"
+run_mode = "dev"
+`
+
+if st := conf.LoadString(content, identity.TomlType); !st.Ok() {
+    panic(st)
+}
+```
+
+The format is specified explicitly through `identity.ConfigType`.
+
+### Loading from External Sources
+
+KConfig provides observer-based loading for different configuration sources:
+
+| Method | Source |
+|---|---|
+| `LoadLocalFile` | Local configuration file |
+| `LoadPeriod` | Periodically observed local file |
+| `LoadHTTP` | HTTP configuration source |
+| `LoadRedis` | Redis configuration source |
+| `LoadEtcd` | Etcd configuration source |
+| `LoadString` | In-memory configuration content |
+
+For example, loading configuration from Etcd:
+
+```go
+endpoints := []identity.Uri{
+    // Etcd endpoint identities
+}
+
+if st := conf.LoadEtcd(
+    "etcd:///application/config",
+    endpoints,
+); !st.Ok() {
+    panic(st)
+}
+```
+
+The configuration identity specifies the Etcd configuration key. The endpoint list specifies the Etcd service endpoints.
+
+Observers retrieve configuration content and monitor subsequent changes. KConfig parses and applies updates before committing the new observed configuration.
+
+## Environment Variables
+
+KConfig supports explicit environment variable bindings and automatic environment lookup.
+
+Melon configures its application manager with the default environment prefix:
+
+```go
+config.GlobalEnvPrefix = "MELON"
+```
+
+The default prefix is `MELON`. Melon also configures `.` as the environment key separator and enables automatic environment lookup.
+
+For example, the configuration key:
+
+```text
+listen.http_port
+```
+
+can be overridden through:
+
+```bash
+MELON_LISTEN_HTTP_PORT=9090
+```
+
+The prefix can be customized before application configuration initialization:
+
+```go
+config.GlobalEnvPrefix = "MYAPP"
+```
+
+### Explicit Environment Bindings
+
+KConfig also supports binding individual keys:
+
+```go
+conf := kconfig.NewManager("background", "application")
+
+if st := conf.BindEnv(
+    "database.host",
+    "DATABASE_HOST",
+); !st.Ok() {
+    panic(st)
+}
+
+if st := conf.LoadLocalFile("config.yaml"); !st.Ok() {
+    panic(st)
+}
+```
+
+Environment bindings should be configured before loading the configuration.
+
+Environment overrides are resolved using the type of the original configuration value.
+
+## Reading and Writing Configuration
+
+KConfig separates read-only configuration views from configuration writers.
+
+### Configuration Views
+
+The manager exposes three read-only views:
+
+| Method | Description |
+|---|---|
+| `Background()` | Reads the background configuration |
+| `Online()` | Reads the currently published configuration |
+| `Observed()` | Reads the last successfully loaded configuration |
+
+Typed getters return both a value and `status.Status`:
+
+```go
+online := conf.Online()
+
+name, st := online.GetString("app.name")
+if !st.Ok() {
+    panic(st)
+}
+
+port, st := online.GetInt("app.http.port")
+if !st.Ok() {
+    panic(st)
+}
+
+enabled, st := online.GetBool("app.enabled")
+if !st.Ok() {
+    panic(st)
+}
+```
+
+KConfig provides typed getters for strings, integers, floating-point values, booleans, slices, and maps.
+
+Default-value and panic-on-error variants are also available.
+
+### Configuration Writers
+
+Configuration changes are performed through a `ConfigWriter`.
+
+```go
+writer, st := conf.BackgroundWriter()
+if !st.Ok() {
+    panic(st)
+}
+
+if st := writer.SetString("app.name", "my-application"); !st.Ok() {
+    panic(st)
+}
+
+if st := writer.SetInt("app.http.port", 9090); !st.Ok() {
+    panic(st)
+}
+```
+
+Conditional operations include:
+
+- `Set*IfNotExists`
+- `Set*IfExists`
+- `GetAndSet*`
+
+Writes return `status.Status`, allowing callers to handle failures explicitly.
+
+### Resolving Configuration
+
+Use `Resolve` or `ResolveAll` to retrieve configuration values with environment overrides applied.
+
+```go
+resolved, st := conf.Online().ResolveAll()
+if !st.Ok() {
+    panic(st)
+}
+```
+
+The resolved configuration can be decoded into application-specific structures using `mapstructure`:
+
+```go
+type AppConfig struct {
+    Name string `mapstructure:"app_name"`
+    Mode string `mapstructure:"run_mode"`
+}
+
+var app AppConfig
+
+if err := mapstructure.Decode(resolved, &app); err != nil {
+    panic(err)
+}
+```
+
+`ResolveAllWithoutEnv` provides the configuration values without environment overrides.
+
+## Configuration Change Triggers
+
+KConfig provides `ConfigTrigger` to let application components validate and apply configuration changes.
+
+Melon integrates this mechanism with its module registry. Modules can participate in configuration changes by implementing the configuration trigger contract.
+
+```go
+type ConfigTrigger interface {
+    Prefix() string
+
+    ChangeValidate(
+        onlineConf ConfigView,
+        loadConf ConfigView,
+    ) status.Status
+
+    Apply(
+        onlineConf ConfigView,
+        loadConf ConfigView,
+    )
+}
+```
+
+The registry coordinates configuration changes across registered modules.
+
+### Configuration Change Process
+
+Configuration changes follow a two-stage process:
+
+**1. Validation**
+
+The registry invokes `ChangeValidate` for matching modules in dependency order.
+
+Every module must pass validation before the application phase begins. If validation fails, the configuration change is rejected.
+
+**2. Application**
+
+After all matching modules pass validation, the registry invokes `Apply` in dependency order.
+
+The new configuration is published online only after all application callbacks have completed.
+
+Initial configuration loading and subsequent configuration updates use the same trigger mechanism.
+
+This ensures that application modules receive a consistent configuration transition rather than independently observing partially applied changes.
+
+## Error Handling
+
+KConfig and Melon's configuration integration use [`github.com/kumo-go/status`](https://github.com/kumo-go/status) for operation results.
+
+Configuration loading, typed reads, writes, environment bindings, and configuration triggers return explicit status values.
+
+```go
+if st := conf.LoadLocalFile("config.yaml"); !st.Ok() {
+    panic(st)
+}
+```
+
+Callers should check the returned status before using the result.
+
+## Related Projects
+
+- [KConfig](https://github.com/kumo-go/kconfig) — Configuration management library.
+- [Status](https://github.com/kumo-go/status) — Structured operation status.
+- [Melon](https://github.com/kumo-go/melon) — Go application framework.

@@ -5,7 +5,7 @@ import type * as Preset from '@kumodocs/preset-classic';
 // This runs in Node.js - Don't use client-side code here (browser APIs, JSX...)
 
 const config: Config = {
-  title: 'My Site',
+  title: 'Melon',
   tagline: 'Dinosaurs are cool',
   favicon: 'brand/favicon/favicon.ico',
 
@@ -18,7 +18,7 @@ const config: Config = {
   // GitHub pages deployment config.
   // If you aren't using GitHub pages, you don't need these.
   organizationName: 'meta', // Usually your GitHub org/user name.
-  projectName: 'kumodocs', // Usually your repo name.
+  projectName: 'Melon Docs', // Usually your repo name.
 
   onBrokenLinks: 'throw',
 
@@ -35,7 +35,7 @@ const config: Config = {
       'classic',
       {
         docs: {
-          sidebarPath: './sidebars.ts',
+          sidebarPath: undefined,
           // Please change this to your repo.
           // Remove this to remove the "edit this page" links.
           editUrl:
@@ -67,7 +67,7 @@ const config: Config = {
     // Replace with your project's social card
     image: 'img/kumodocs-social-card.jpg',
     navbar: {
-      title: 'My Site',
+      title: 'Melon Docs',
       logo: {
         alt: 'Kumodocs',
         src: 'brand/logo/full-color.svg',
@@ -76,7 +76,7 @@ const config: Config = {
       items: [
         {
           type: 'docSidebar',
-          sidebarId: 'tutorialSidebar',
+          sidebarId: 'defaultSidebar',
           position: 'left',
           label: 'Tutorial',
         },
