@@ -1,4 +1,5 @@
-import type {ReactNode} from 'react';
+
+import type { ReactNode } from 'react';
 import Heading from '@theme/Heading';
 import styles from './styles.module.css';
 
@@ -10,38 +11,39 @@ type Feature = {
 
 const features: Feature[] = [
   {
-    title: '内容驱动',
+    title: 'Modular Architecture',
     description:
-      '以 Markdown 和 MDX 管理文档内容，目录结构由 Sidebar 配置统一驱动。',
-    code: 'docs/**/*.md',
+        'Build applications around Modules. Manage module registration, dependencies, and lifecycles through a unified Registry, keeping your application structured and extensible.',
+    code: 'Module + Registry',
   },
   {
-    title: '可扩展主题',
+    title: 'Phase-Based Execution',
     description:
-      '基于 React 组件体系定制页面、布局和交互，同时保留文档站点能力。',
-    code: 'src/theme/**',
+        'Organize HTTP request processing into dedicated execution phases. Modules participate in the phases they are responsible for, while the framework controls execution order and flow.',
+    code: 'HTTP Phase Pipeline',
   },
   {
-    title: '自动化构建',
-    description: '通过静态构建生成可部署站点，适合版本化文档与持续集成。',
-    code: 'kumodocs build',
+    title: 'Comprehensive Web Capabilities',
+    description:
+        'Get everything you need to build Go web applications, including routing, Controllers, Context, Namespaces, Filters, Sessions, and Views.',
+    code: 'Routing · Context · Session',
   },
 ];
 
 export default function HomepageFeatures(): ReactNode {
   return (
-    <section className={styles.features}>
-      <div className="container">
-        <div className={styles.featureGrid}>
-          {features.map((feature) => (
-            <article className={styles.feature} key={feature.title}>
-              <span className={styles.featureCode}>{feature.code}</span>
-              <Heading as="h2">{feature.title}</Heading>
-              <p>{feature.description}</p>
-            </article>
-          ))}
+      <section className={styles.features}>
+        <div className="container">
+          <div className={styles.featureGrid}>
+            {features.map((feature) => (
+                <article className={styles.feature} key={feature.title}>
+                  <span className={styles.featureCode}>{feature.code}</span>
+                  <Heading as="h2">{feature.title}</Heading>
+                  <p>{feature.description}</p>
+                </article>
+            ))}
+          </div>
         </div>
-      </div>
-    </section>
+      </section>
   );
 }

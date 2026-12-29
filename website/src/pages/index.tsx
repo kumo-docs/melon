@@ -96,7 +96,7 @@ function HomepageHeader(): ReactNode {
             <small>TERMINAL</small>
           </div>
           <pre>
-            <code>npx create-kumodocs@latest</code>
+            <code>go get github.com/kumo-go/melon</code>
           </pre>
         </div>
       </div>
