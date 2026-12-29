@@ -1,0 +1,14 @@
+{
+  "pages": [
+    "overview",
+    "config",
+    "session",
+    "grace",
+    "admin",
+    "cookie",
+    "view",
+    "filter",
+    "xsrf",
+    "error"
+  ]
+}

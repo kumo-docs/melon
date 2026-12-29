@@ -1,0 +1,245 @@
+---
+title: Module Overview
+description: Understand Melon's module architecture, core concepts, and how modules work together to provide framework capabilities.
+---
+
+# Module Overview
+
+Melon's Module system is the foundational architecture for organizing, composing, and managing framework capabilities.
+
+Rather than treating application functionality as a collection of unrelated components, Melon organizes capabilities into independent modules. Each module has a well-defined identity, lifecycle, dependencies, and functional responsibilities. The framework coordinates these modules through a central Registry.
+
+The Module system provides a common foundation for framework extensions and higher-level functionality, including Web application modules.
+
+## Why Modules?
+
+A framework needs more than a way to register components. It also needs a consistent mechanism to manage their relationships, initialization, execution, configuration changes, and resource cleanup.
+
+Without a unified management mechanism, individual components would need to implement these responsibilities independently. This leads to duplicated lifecycle logic, implicit dependencies, and inconsistent execution behavior.
+
+Melon's Module system addresses these concerns through a shared architecture:
+
+- **Unified contract:** Modules follow a common interface.
+- **Centralized management:** Registry manages module registration and coordination.
+- **Explicit dependencies:** Modules declare the other modules they depend on.
+- **Ordered initialization:** Dependencies determine the order in which modules are initialized.
+- **Phase-based processing:** Modules can participate in designated HTTP request processing phases.
+- **Unified lifecycle:** Registry coordinates initialization and resource cleanup.
+- **Configuration coordination:** Registry delegates configuration change handling to registered modules.
+
+This architecture separates the implementation of individual capabilities from the mechanisms used to manage them.
+
+## Core Concepts
+
+The Module architecture consists of several cooperating concepts.
+
+### Module
+
+A Module is an independently implemented unit that provides one or more framework capabilities.
+
+Every module implements the common `module.Module` interface. The interface defines the module's identity, functional type, dependencies, lifecycle operations, phase participation, and configuration change contract.
+
+A module is responsible for implementing its own functionality and managing its own resources. It does not independently control the overall module lifecycle.
+
+### Registry
+
+Registry is the central manager for modules belonging to an application or server.
+
+It is responsible for:
+
+- Registering modules and validating their identities.
+- Resolving module dependencies.
+- Determining module initialization order.
+- Constructing phase execution chains.
+- Coordinating module initialization and finalization.
+- Delegating configuration change notifications.
+
+Modules are registered before initialization. Registry then coordinates their setup and manages their lifecycle as a group.
+
+### Dependencies
+
+Modules declare dependencies by returning the names of the modules they require.
+
+Registry resolves these relationships through topological sorting.
+
+If module B depends on module A, Registry ensures that A is initialized before B. The resolved dependency order also determines the relative execution order of dependent modules participating in the same request phase.
+
+Dependencies therefore express actual relationships between modules rather than relying on registration order.
+
+### Phases
+
+Phases define the ordered stages of HTTP request processing.
+
+A module can declare participation in one or more phases. Its declaration determines whether it participates in a regular execution chain or provides variable-resolution capabilities.
+
+The phase sequence determines the order between different processing stages. Module dependencies determine the relative order of dependent modules within the same phase.
+
+Phase participation is independent of module lifecycle: a module can be initialized and managed by Registry without participating in an executable request phase.
+
+### Module Types
+
+A module's type identifies its functional category.
+
+Module type and phase participation are independent concepts:
+
+- **Type** describes the category of capability a module provides.
+- **Phase mode** describes how the module participates in a processing phase.
+- **Active mode** determines whether the module should participate for a particular request.
+
+A module's declared type does not automatically provide a capability. The module must implement the corresponding functional interface.
+
+## How the Architecture Fits Together
+
+The following diagram illustrates the relationships between the main concepts.
+
+```text
+                    Application / Server
+                            |
+                            v
+                       Registry
+                            |
+             +--------------+--------------+
+             |              |              |
+             v              v              v
+          Module A       Module B       Module C
+             |              |              |
+             +--------------+--------------+
+                            |
+                   Dependency Resolution
+                            |
+                            v
+                  Initialization Order
+                            |
+             +--------------+--------------+
+             |                             |
+             v                             v
+       Module Lifecycle              Phase Declarations
+             |                             |
+             |                    +--------+--------+
+             |                    |                 |
+             |                    v                 v
+             |              Execution Chain   Variable Lookup
+             |                    |                 |
+             |                    v                 v
+             |              Request Processing  On-demand
+             |                                    Computation
+             |
+             v
+       Configuration Changes
+             |
+             v
+          Finalize
+```
+
+The responsibilities are deliberately separated:
+
+- Modules implement capabilities.
+- Dependencies describe relationships between modules.
+- Registry manages modules and their lifecycle.
+- Phases organize request processing.
+- The request processor controls phase execution.
+- Configuration management coordinates configuration transitions through Registry.
+
+## Module Lifecycle
+
+All registered modules participate in the Registry lifecycle, regardless of whether they provide request-processing functionality.
+
+The typical lifecycle is:
+
+1. Create a Registry.
+2. Register modules.
+3. Initialize the Registry.
+4. Registry resolves dependencies and prepares module management structures.
+5. Registry initializes modules in dependency order.
+6. The application uses the initialized modules.
+7. Finalize the Registry when the application shuts down.
+
+Initialization and finalization are explicit operations. Registering a module does not initialize it.
+
+When initialization fails, Registry stops initializing subsequent modules and retains the successfully initialized modules for cleanup. The application must explicitly invoke `Finalize()` to release their resources.
+
+Finalization follows the reverse initialization order, ensuring that dependent modules are finalized before the modules they depend on.
+
+See [Module Lifecycle](./lifecycle.md) for details.
+
+## Module Execution
+
+Modules can participate in request processing through the phase mechanism.
+
+There are two distinct participation modes:
+
+- **Executable phase participation:** The module is included in a phase execution chain and invoked by the request processor.
+- **Variable participation:** The module provides variable-resolution capabilities and is invoked when the corresponding variable is requested.
+
+A module can also determine whether it is active for a particular request and phase.
+
+This separates three decisions:
+
+| Concept | Responsibility |
+|---|---|
+| Module type | Identifies the module's functional category |
+| Phase mode | Defines how the module participates in a phase |
+| Active mode | Determines whether the module is active for the current request |
+
+The framework controls request processing and module invocation. Individual modules implement their own operations without taking ownership of the overall execution flow.
+
+See [Execution and Phases](./phases.md) for details.
+
+## Configuration Changes
+
+Modules can participate in configuration changes through the `kconfig.ConfigTrigger` contract.
+
+Registry provides a unified entry point for coordinating configuration changes across registered modules.
+
+The process has two stages:
+
+1. **Validation:** Registry asks modules to validate the proposed configuration change in dependency order.
+2. **Application:** After validation succeeds, Registry applies the change to modules in the same order.
+
+This ensures that all modules validate a configuration transition before any module applies it.
+
+See [Configuration Changes](./configuration.md) for details.
+
+## Foundation Layer and Higher-Level Modules
+
+The `module` package provides the foundational module management mechanism. It does not implement application-specific Web functionality.
+
+Higher-level packages build on this foundation by implementing concrete module capabilities.
+
+For example, the Web layer can define modules that provide:
+
+- Controllers and routes.
+- Request filters.
+- Filter chains.
+- HTTP middleware.
+
+A Web module implements the common module contract and adds the interfaces required by the Web layer.
+
+This allows the Web layer to use Registry's dependency management and lifecycle mechanisms without embedding Web-specific behavior into the foundation layer.
+
+The distinction is important: **Module is a framework-level architecture, not a Web-only abstraction.**
+
+## When to Use Modules
+
+Use the Module system when implementing functionality that needs to participate in the framework's shared management and extension architecture.
+
+Typical use cases include:
+
+- Providing reusable framework capabilities.
+- Managing components with explicit dependencies.
+- Initializing and releasing resources in a predictable order.
+- Participating in HTTP request processing.
+- Providing on-demand variable computation.
+- Responding to application configuration changes.
+- Extending higher-level framework packages.
+
+Not every function or helper needs to become a module. A module should represent a meaningful capability with a clear responsibility and an appropriate lifecycle or integration boundary.
+
+## Where to Go Next
+
+- [Module and Registry](./registry.md) — Understand the module contract, registration, dependencies, and Registry responsibilities.
+- [Execution and Phases](./phases.md) — Learn how modules participate in HTTP request processing.
+- [Module Lifecycle](./lifecycle.md) — Understand initialization, failure handling, and finalization.
+- [Module Types](./types.md) — Explore functional module interfaces and participation modes.
+- [Developing Modules](./developing.md) — Implement and integrate custom modules.
+

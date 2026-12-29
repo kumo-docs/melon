@@ -1,0 +1,249 @@
+---
+title: Cache module
+lang: en-US
+---
+
+# Cache module
+
+Melon provides a cache module with a unified `Cache` interface and multiple storage adapters. It also provides cache decorators for implementing common caching patterns.
+
+The cache module currently includes the following storage adapters:
+
+- Memory
+- File
+- Redis
+- Memcache
+- SSDB
+
+The package path is:
+
+```go
+github.com/kumo-go/melon/client/cache
+```
+
+## Getting started
+
+Import the cache package:
+
+```go
+import (
+    "context"
+    "time"
+
+    "github.com/kumo-go/melon/client/cache"
+)
+```
+
+For remote storage adapters, import the corresponding driver package to register the adapter:
+
+```go
+import (
+    "github.com/kumo-go/melon/client/cache"
+
+    _ "github.com/kumo-go/melon/client/cache/memcache"
+    _ "github.com/kumo-go/melon/client/cache/redis"
+    _ "github.com/kumo-go/melon/client/cache/ssdb"
+)
+```
+
+These imports register the drivers through their package initialization functions.
+
+## Creating a cache
+
+Melon provides two ways to create a cache:
+
+- Use a specific constructor, such as `NewMemoryCache`.
+- Use `NewCache` to create a registered adapter by its name and configuration.
+
+### Memory cache
+
+Use `NewCache` to initialize the memory adapter and start its expiration cleanup routine:
+
+```go
+c, err := cache.NewCache("memory", `{"interval":60}`)
+if err != nil {
+    panic(err)
+}
+```
+
+The `interval` field specifies the expiration cleanup interval in seconds. Its default value is 60 seconds.
+
+You can also create a memory cache directly:
+
+```go
+c := cache.NewMemoryCache()
+```
+
+When using the direct constructor, call `StartAndGC` if you need the automatic expiration cleanup routine.
+
+### File cache
+
+The file adapter stores cached values on the local filesystem.
+
+```go
+c, err := cache.NewCache("file", `{
+    "CachePath": "./cache",
+    "FileSuffix": ".bin",
+    "DirectoryLevel": "2",
+    "EmbedExpiry": "0"
+}`)
+if err != nil {
+    panic(err)
+}
+```
+
+Configuration fields:
+
+- `CachePath`: directory used to store cache files.
+- `FileSuffix`: suffix of cache files.
+- `DirectoryLevel`: directory depth used to distribute cache files.
+- `EmbedExpiry`: default expiration setting, in seconds.
+
+If a field is omitted, the adapter uses its default value.
+
+### Redis cache
+
+Import the Redis adapter:
+
+```go
+import _ "github.com/kumo-go/melon/client/cache/redis"
+```
+
+Create the Redis cache using a JSON configuration:
+
+```go
+c, err := cache.NewCache("redis", `{
+    "conn": "127.0.0.1:6379",
+    "dbNum": "0"
+}`)
+if err != nil {
+    panic(err)
+}
+```
+
+The Redis adapter supports the following configuration fields:
+
+- `conn`: Redis connection address. It also supports the `redis://` connection format.
+- `dbNum`: Redis database number.
+- `key`: key prefix used to group cache entries.
+- `skipEmptyPrefix`: whether to omit the prefix when it is empty.
+
+The adapter manages its Redis connection pool internally.
+
+### Memcache
+
+Import the Memcache adapter:
+
+```go
+import _ "github.com/kumo-go/melon/client/cache/memcache"
+```
+
+Create a Memcache cache:
+
+```go
+c, err := cache.NewCache("memcache", `{
+    "conn": "127.0.0.1:11211"
+}`)
+if err != nil {
+    panic(err)
+}
+```
+
+The `conn` field specifies the Memcache server address. Multiple addresses can be separated by semicolons.
+
+### SSDB
+
+Import the SSDB adapter:
+
+```go
+import _ "github.com/kumo-go/melon/client/cache/ssdb"
+```
+
+Create an SSDB cache:
+
+```go
+c, err := cache.NewCache("ssdb", `{
+    "conn": "127.0.0.1:8888"
+}`)
+if err != nil {
+    panic(err)
+}
+```
+
+The `conn` field specifies the SSDB server address.
+
+## Using the cache
+
+All adapters implement the same `Cache` interface. Cache operations accept a Go `context.Context`, allowing callers to propagate context information through cache operations.
+
+```go
+ctx := context.Background()
+
+err := c.Put(ctx, "user:1", "Melon", 10*time.Minute)
+if err != nil {
+    panic(err)
+}
+
+value, err := c.Get(ctx, "user:1")
+if err != nil {
+    panic(err)
+}
+
+exists, err := c.IsExist(ctx, "user:1")
+if err != nil {
+    panic(err)
+}
+
+err = c.Delete(ctx, "user:1")
+if err != nil {
+    panic(err)
+}
+```
+
+The expiration parameter of `Put` is a `time.Duration`.
+
+The interface also provides batch retrieval, counter operations, and clearing all cached entries.
+
+## Cache interface
+
+The `Cache` interface defines the operations supported by cache adapters:
+
+```go
+type Cache interface {
+    Get(ctx context.Context, key string) (interface{}, error)
+    GetMulti(ctx context.Context, keys []string) ([]interface{}, error)
+    Put(ctx context.Context, key string, val interface{}, timeout time.Duration) error
+    Delete(ctx context.Context, key string) error
+    Incr(ctx context.Context, key string) error
+    Decr(ctx context.Context, key string) error
+    IsExist(ctx context.Context, key string) (bool, error)
+    ClearAll(ctx context.Context) error
+    StartAndGC(config string) error
+}
+```
+
+You can implement this interface to integrate your own storage engine.
+
+To make a custom adapter available through `NewCache`, register it with `cache.Register`:
+
+```go
+cache.Register("custom", NewCustomCache)
+```
+
+`NewCustomCache` must return a value implementing `cache.Cache`.
+
+## Cache patterns
+
+Melon also provides cache decorators to implement common caching patterns, including:
+
+- Read Through
+- Write Through
+- Write Delete
+- Write Double Delete
+- Singleflight
+- Bloom Filter
+- Random Expiration
+
+These decorators wrap an existing `Cache` implementation and extend its behavior without requiring changes to the underlying adapter.
+
+See [Cache patterns](./cache_pattern.md) for details and examples.

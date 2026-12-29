@@ -1,0 +1,263 @@
+---
+title: Execution Phases
+description: Learn how modules declare request-processing phases and how the Registry builds ordered phase chains.
+---
+
+# Execution Phases
+
+Melon organizes request processing into an ordered sequence of phases. Modules declare which phases they participate in, and the Registry uses those declarations and module dependencies to construct phase execution chains.
+
+This separates two responsibilities:
+
+- Modules declare their capabilities and phase participation.
+- The framework manages phase ordering and execution.
+
+A module does not need to manage a `next` handler or invoke other modules directly.
+
+## Phase sequence
+
+The phase sequence is defined by `module.PhaseSequence`.
+
+A request progresses through the phases in the following order:
+
+| Phase | Purpose |
+| --- | --- |
+| `PHASE_POST_READ` | Runs after the complete request header has been read. |
+| `PHASE_SERVER_REWRITE` | Performs server-level rewrite processing before location configuration is selected. |
+| `PHASE_FIND_CONFIG` | Selects the location configuration for the request. |
+| `PHASE_REWRITE` | Performs rewrite processing associated with the selected location. |
+| `PHASE_POST_REWRITE` | Checks whether URI changes require location configuration to be evaluated again. |
+| `PHASE_PRE_ACCESS` | Performs preliminary controls before access checks, such as request or connection limiting. |
+| `PHASE_ACCESS` | Performs access control and authorization checks. |
+| `PHASE_POST_ACCESS` | Processes access-control results before content processing. |
+| `PHASE_PRE_CONTENT` | Prepares the request before content generation. |
+| `PHASE_CONTENT` | Generates response content or completes content handling. |
+| `PHASE_LOG` | Processes request logging during request finalization. |
+
+The sequence is defined by the framework. Modules select phases from this sequence; they do not define new phase positions.
+
+## Declaring phase participation
+
+A module declares its phase participation through `Phases()`:
+
+```go
+func (m *AccessModule) Phases() []module.Phase {
+    return []module.Phase{
+        {
+            PhaseSeq:  module.PHASE_PRE_ACCESS,
+            ShouldRun: module.PHASE_EXECUTEABLE,
+        },
+        {
+            PhaseSeq:  module.PHASE_ACCESS,
+            ShouldRun: module.PHASE_EXECUTEABLE,
+        },
+    }
+}
+```
+
+Each `module.Phase` contains two fields:
+
+- `PhaseSeq`: identifies the request-processing phase.
+- `ShouldRun`: identifies how the module participates in that phase.
+
+A module can declare multiple phases. The Registry validates these declarations while building its phase chains.
+
+## Phase participation modes
+
+`PhaseMode` defines two participation modes.
+
+### Executable modules
+
+`PHASE_EXECUTEABLE` declares that the module participates in the executable chain of the specified phase.
+
+```go
+func (m *RewriteModule) Phases() []module.Phase {
+    return []module.Phase{
+        {
+            PhaseSeq:  module.PHASE_REWRITE,
+            ShouldRun: module.PHASE_EXECUTEABLE,
+        },
+    }
+}
+```
+
+The Registry includes the module in the corresponding phase chain. The request-processing framework can invoke it when that phase runs.
+
+### Variable providers
+
+`PHASE_VARIABLE` declares variable-resolution participation rather than ordinary phase execution.
+
+```go
+func (m *VariableModule) Phases() []module.Phase {
+    return []module.Phase{
+        {
+            PhaseSeq:  module.PHASE_PRE_CONTENT,
+            ShouldRun: module.PHASE_VARIABLE,
+        },
+    }
+}
+```
+
+A variable provider remains a registered module and participates in the normal module lifecycle. However, the Registry does not add it to the executable phase chain.
+
+This distinction allows a module to provide capabilities without being invoked as a regular phase handler.
+
+## How phase chains are constructed
+
+The Registry builds phase chains during `Initialize()`.
+
+The construction process is:
+
+1. Resolve module dependencies.
+2. Calculate the dependency order.
+3. Read each module's `Phases()` declarations.
+4. Validate every phase sequence and participation mode.
+5. Add executable modules to their corresponding phase chains.
+6. Publish the completed chains after successful construction.
+
+Only `PHASE_EXECUTEABLE` declarations enter phase chains. `PHASE_VARIABLE` declarations are excluded.
+
+The Registry does not publish partially constructed chains if validation fails.
+
+### Ordering within a phase
+
+Modules are appended to phase chains in dependency order.
+
+For example:
+
+```text
+Module A
+    |
+    v
+Module B
+    |
+    v
+Module C
+```
+
+If B depends on A, and C depends on B, their relative order in a shared phase is:
+
+```text
+A -> B -> C
+```
+
+Modules without dependency relationships have no guaranteed relative order.
+
+If execution order matters, declare the dependency explicitly rather than relying on registration order.
+
+### Example
+
+Consider three modules:
+
+```go
+moduleA.Phases() = []module.Phase{
+    {PhaseSeq: module.PHASE_ACCESS, ShouldRun: module.PHASE_EXECUTEABLE},
+}
+
+moduleB.Phases() = []module.Phase{
+    {PhaseSeq: module.PHASE_ACCESS, ShouldRun: module.PHASE_EXECUTEABLE},
+}
+
+moduleC.Phases() = []module.Phase{
+    {PhaseSeq: module.PHASE_CONTENT, ShouldRun: module.PHASE_EXECUTEABLE},
+}
+```
+
+If B depends on A, the resulting chains are:
+
+```text
+PHASE_ACCESS:
+    Module A
+    Module B
+
+PHASE_CONTENT:
+    Module C
+```
+
+The dependency relationship determines the order of A and B in their shared phase. C belongs to a different phase and is ordered by the global phase sequence.
+
+## Static participation and runtime activity
+
+Phase participation and runtime activity are separate concepts.
+
+`Phases()` declares the module's static participation. `ActiveMode()` reports whether the module is active for a particular request and phase.
+
+```go
+func (m *AccessModule) ActiveMode(
+    phase module.PhaseSequence,
+) module.PhaseActive {
+    switch phase {
+    case module.PHASE_ACCESS:
+        return module.PHASE_ACTIVE
+    default:
+        return module.PHASE_IDLE
+    }
+}
+```
+
+The return values are:
+
+| Value | Meaning |
+| --- | --- |
+| `PHASE_ACTIVE` | The module is active and may be invoked. |
+| `PHASE_IDLE` | The module is inactive and should be skipped. |
+
+A module can be registered in a phase chain while remaining inactive for a particular request.
+
+The Registry constructs phase chains from static declarations. Runtime activity is evaluated separately during request processing.
+
+## Inspecting phase chains
+
+After successful initialization, use `PhaseModules()` to inspect the executable modules registered for a particular phase:
+
+```go
+modules := registry.PhaseModules(module.PHASE_ACCESS)
+
+for _, m := range modules {
+    println(m.Name())
+}
+```
+
+Use `AllPhaseModules()` to retrieve copies of all executable phase chains:
+
+```go
+phaseModules := registry.AllPhaseModules()
+```
+
+These methods require the Registry to be in `RegistryInitialized`.
+
+For internal inspection during other lifecycle phases, use `InternalPhaseModules()` or `InternalAllPhaseModules()`.
+
+The Registry also exposes `Debug()` for a snapshot containing phase membership and other Registry metadata.
+
+## Declaration validation
+
+The Registry validates phase declarations during initialization.
+
+The following conditions cause Registry construction to fail:
+
+- A phase sequence is outside the supported range.
+- A phase participation mode is not recognized.
+- A module dependency cannot be resolved.
+- A dependency cycle exists.
+
+The Registry validates all declarations before publishing the completed phase chains. An invalid declaration therefore cannot leave a partially built set of chains available as a successful Registry result.
+
+## Design guidelines
+
+When designing a module's phase participation:
+
+- Declare only the phases required by the module's responsibility.
+- Use `PHASE_EXECUTEABLE` for request-processing handlers.
+- Use `PHASE_VARIABLE` for variable providers that should not execute as ordinary phase handlers.
+- Declare dependencies when another module must precede yours.
+- Use `ActiveMode()` for request-specific activation rather than dynamically changing static phase declarations.
+- Keep phase handlers focused on their own responsibilities. Let the framework coordinate execution.
+
+## Related topics
+
+- [Module Overview](./overview)
+- [Module and Registry](./registry)
+- [Module Lifecycle](./lifecycle)
+- [Module Types](./types)
+- [Developing Modules](./developing)

@@ -1,0 +1,325 @@
+---
+title: Module and Registry
+description: Understand the Module contract, register modules, declare dependencies, and manage them through the Registry.
+---
+
+# Module and Registry
+
+The module system is built around two core abstractions:
+
+- **Module** defines the capabilities, dependencies, and lifecycle operations of a module.
+- **Registry** manages module registration, dependency ordering, initialization, and finalization.
+
+Every module registered with a Registry follows the same contract, regardless of whether it participates in HTTP request processing.
+
+## The Module interface
+
+A module implements the `module.Module` interface:
+
+```go
+type Module interface {
+    Name() string
+    Type() Type
+    Phases() []Phase
+    Initialize() status.Status
+    Finalize() status.Status
+    SetToken(token *LockToken)
+    Dependencies() []string
+    ActiveMode(PhaseSequence) PhaseActive
+    kconfig.ConfigTrigger
+}
+```
+
+### Module identity
+
+`Name()` returns the module's unique name within a Registry.
+
+Names identify modules during registration and are used to resolve dependencies. Registering another module with the same name returns an `AlreadyExists` status.
+
+```go
+func (m *MyModule) Name() string {
+    return "my-module"
+}
+```
+
+`Type()` returns the module's functional category. Module types are independent of phase participation and dependency ordering. See [Module Types](./types).
+
+### Phase declarations
+
+`Phases()` declares the request-processing phases in which a module participates.
+
+Each entry specifies a phase and its participation mode:
+
+```go
+func (m *MyModule) Phases() []module.Phase {
+    return []module.Phase{
+        {
+            PhaseSeq:  module.PHASE_ACCESS,
+            ShouldRun: module.PHASE_EXECUTEABLE,
+        },
+    }
+}
+```
+
+A module can declare multiple phases. The Registry uses these declarations to construct executable phase chains after resolving dependencies.
+
+See [Execution Phases](./phases) for phase ordering and execution behavior.
+
+### Dependencies
+
+`Dependencies()` declares the names of modules that must be initialized before the current module.
+
+```go
+func (m *MyModule) Dependencies() []string {
+    return []string{
+        "configuration",
+        "logger",
+    }
+}
+```
+
+If module `B` depends on module `A`, the Registry places `A` before `B` in the resolved module order.
+
+Dependencies also determine the relative execution order of dependent modules when they participate in the same phase.
+
+The Registry resolves dependencies using topological sorting. It rejects:
+
+- Dependencies that refer to unregistered modules.
+- A module that depends on itself.
+- Dependency cycles.
+
+The relative order of modules without dependency relationships is unspecified. Do not rely on registration order to establish execution order; declare dependencies explicitly.
+
+### Lifecycle methods
+
+`Initialize()` prepares the module to provide its capabilities.
+
+```go
+func (m *MyModule) Initialize() status.Status {
+    // Initialize module resources.
+    return status.OkStatus()
+}
+```
+
+The Registry invokes `Initialize()` in dependency order. A module is initialized only after its dependencies have initialized successfully.
+
+`Finalize()` releases resources owned by the module:
+
+```go
+func (m *MyModule) Finalize() status.Status {
+    // Release module resources.
+    return status.OkStatus()
+}
+```
+
+The Registry invokes `Finalize()` in reverse initialization order. A module should release only resources that it owns.
+
+See [Module Lifecycle](./lifecycle) for startup, failure handling, and shutdown behavior.
+
+### Runtime phase activity
+
+`ActiveMode(phase)` reports whether the module is active for a particular request-processing phase.
+
+It returns one of:
+
+- `PHASE_ACTIVE`: the module is active and may be invoked.
+- `PHASE_IDLE`: the module should be skipped.
+
+This is runtime state, not a replacement for the static declarations returned by `Phases()`.
+
+### Registry synchronization token
+
+`SetToken()` receives the shared `LockToken` assigned by the Registry.
+
+A module must retain the supplied pointer. It must not copy the token or modify its `Phase` field directly.
+
+Module services use `ModuleLock()` and `ModuleUnlock()` to synchronize service execution with Registry lifecycle transitions. The read lock must cover the complete service operation.
+
+The Registry uses the corresponding exclusive lock during lifecycle transitions. This prevents finalization from racing with active module services.
+
+### Configuration change contract
+
+`Module` also embeds `kconfig.ConfigTrigger`, which provides three methods:
+
+```go
+Prefix() string
+
+ChangeValidate(
+    onlineConf *kconfig.ConfigView,
+    loadConf *kconfig.ConfigView,
+) status.Status
+
+Apply(
+    onlineConf *kconfig.ConfigView,
+    loadConf *kconfig.ConfigView,
+)
+```
+
+`Prefix()` identifies the configuration key prefix watched by the module.
+
+`ChangeValidate()` validates a proposed configuration change. The Registry invokes module validation in dependency order and stops when a validation returns an error.
+
+`Apply()` applies the validated configuration. The Registry invokes it in dependency order after validation succeeds.
+
+## Creating a Registry
+
+Create a Registry with `module.NewRegistry()`:
+
+```go
+registry := module.NewRegistry()
+```
+
+A new Registry starts in `RegistryPrepare`. Modules can be registered during this phase, before initialization begins.
+
+## Registering modules
+
+Use `Add()` to register one module:
+
+```go
+if st := registry.Add(myModule); st.IsError() {
+    return st
+}
+```
+
+Use `AddModules()` to register a group of modules:
+
+```go
+if st := registry.AddModules(
+    configModule,
+    loggerModule,
+    accessModule,
+); st.IsError() {
+    return st
+}
+```
+
+`AddModules()` validates the entire batch before changing Registry state. If any module is nil, has an empty name, duplicates an existing module, or duplicates another module in the batch, none of the modules are registered.
+
+The Registry assigns its shared `LockToken` to each module during successful registration.
+
+Registration is only permitted while the Registry is in `RegistryPrepare`. Calling `Add()` or `AddModules()` after initialization has started is a programming error and causes a panic.
+
+## Initializing the Registry
+
+Call `Initialize()` after registering all modules:
+
+```go
+if st := registry.Initialize(); st.IsError() {
+    return st
+}
+```
+
+Initialization performs the following operations:
+
+1. Transitions the Registry from `RegistryPrepare` to `RegistrySafeMode`.
+2. Resolves module dependencies.
+3. Constructs executable phase chains.
+4. Initializes modules in dependency order.
+5. Transitions the Registry to `RegistryInitialized` after every module initializes successfully.
+
+`Initialize()` is a one-shot operation. Concurrent calls wait for the first initialization attempt and receive the same result.
+
+If dependency resolution, phase validation, or module initialization fails, the Registry enters `RegistryFailed` and records the startup error. Modules initialized successfully before the failure remain tracked so that `Finalize()` can release their resources.
+
+## Accessing registered modules
+
+After successful initialization, the Registry exposes module lookup and inspection methods:
+
+| Method | Description |
+| --- | --- |
+| `Get(name)` | Returns a registered module by name. |
+| `Has(name)` | Reports whether a module is registered. |
+| `Len()` | Returns the number of registered modules. |
+| `Modules()` | Returns all registered modules in unspecified order. |
+| `SortedModules()` | Returns modules in dependency order. |
+| `Names()` | Returns module names in dependency order. |
+| `PhaseModules(phase)` | Returns executable modules for a phase. |
+| `AllPhaseModules()` | Returns copies of all executable phase chains. |
+
+These business-facing getters require the Registry to be in `RegistryInitialized`. Calling them in another lifecycle phase causes a panic.
+
+For internal inspection across lifecycle phases, the Registry also provides `InternalGet()`, `InternalHas()`, `InternalLen()`, `InternalModules()`, `InternalSortedModules()`, `InternalNames()`, `InternalPhaseModules()`, and `InternalAllPhaseModules()`.
+
+`Debug()` returns a `DebugSnapshot` containing the Registry phase, registered module names, phase-chain membership, and startup error.
+
+## Finalizing the Registry
+
+Call `Finalize()` when the Registry is no longer needed:
+
+```go
+if st := registry.Finalize(); st.IsError() {
+    return st
+}
+```
+
+Finalization:
+
+1. Prevents new module services from starting.
+2. Waits for active module services to finish.
+3. Finalizes successfully initialized modules in reverse initialization order.
+4. Transitions the Registry to `RegistryFinalized` if cleanup succeeds.
+
+If a module's `Finalize()` returns an error, the Registry continues finalizing the remaining modules and returns the first error. The Registry then enters `RegistryFailed`.
+
+`Finalize()` is also a one-shot operation. It only finalizes modules whose initialization completed successfully.
+
+## Registry lifecycle states
+
+The Registry exposes its current state through `Phase()`.
+
+| State | Description |
+| --- | --- |
+| `RegistryPrepare` | Modules can be registered. |
+| `RegistrySafeMode` | Registry initialization is in progress; module services are unavailable. |
+| `RegistryInitialized` | Initialization completed successfully; normal Registry access is available. |
+| `RegistryFinalizing` | Shutdown is in progress; new module services are blocked. |
+| `RegistryFinalized` | All successfully initialized modules were finalized successfully. |
+| `RegistryFailed` | Initialization or finalization failed. |
+
+## Putting it together
+
+The following example shows the basic Registry setup:
+
+```go
+package main
+
+import (
+    "github.com/kumo-go/melon/module"
+    "github.com/kumo-go/status"
+)
+
+func setupModules(
+    configModule module.Module,
+    loggerModule module.Module,
+    accessModule module.Module,
+) (*module.Registry, status.Status) {
+    registry := module.NewRegistry()
+
+    if st := registry.AddModules(
+        configModule,
+        loggerModule,
+        accessModule,
+    ); st.IsError() {
+        return nil, st
+    }
+
+    if st := registry.Initialize(); st.IsError() {
+        // Release any modules initialized before the failure.
+        _ = registry.Finalize()
+        return nil, st
+    }
+
+    return registry, status.OkStatus()
+}
+```
+
+The example assumes that each module implements the `module.Module` contract and declares its dependencies correctly.
+
+## Related topics
+
+- [Module Overview](./overview)
+- [Execution Phases](./phases)
+- [Module Lifecycle](./lifecycle)
+- [Module Types](./types)
+- [Developing Modules](./developing)
+

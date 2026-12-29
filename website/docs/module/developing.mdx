@@ -1,0 +1,869 @@
+---
+title: Module Lifecycle
+description: Understand module initialization, service synchronization, failure handling, and finalization in Melon.
+---
+
+# Module Lifecycle
+
+Every Melon module follows a lifecycle managed by `module.Registry`.
+
+The Registry controls when modules are initialized, when their services can run, and when their resources are released. Modules implement lifecycle callbacks, while the framework coordinates their execution and synchronization.
+
+The lifecycle has two primary operations:
+
+- `Initialize()` builds the Registry and initializes registered modules.
+- `Finalize()` releases resources belonging to successfully initialized modules.
+
+## Lifecycle states
+
+The Registry exposes its current state through `Phase()`.
+
+| State | Description |
+| --- | --- |
+| `RegistryPrepare` | Initial state. Modules can be registered. |
+| `RegistrySafeMode` | Registry construction and module initialization are in progress. |
+| `RegistryInitialized` | All modules initialized successfully. Normal module services are available. |
+| `RegistryFinalizing` | Shutdown is in progress. New module services are blocked. |
+| `RegistryFinalized` | Finalization completed successfully. |
+| `RegistryFailed` | Initialization or finalization failed. |
+
+The normal lifecycle is:
+
+```text
+RegistryPrepare
+      |
+      v
+RegistrySafeMode
+      |
+      v
+RegistryInitialized
+      |
+      v
+RegistryFinalizing
+      |
+      v
+RegistryFinalized
+```
+
+An initialization or finalization failure moves the Registry to `RegistryFailed`.
+
+## Initialization
+
+Register all modules before calling `Initialize()`.
+
+```go
+registry := module.NewRegistry()
+
+if st := registry.AddModules(
+    configModule,
+    loggerModule,
+    accessModule,
+); st.IsError() {
+    return st
+}
+
+if st := registry.Initialize(); st.IsError() {
+    return st
+}
+```
+
+Initialization performs several operations:
+
+1. Transitions the Registry from `RegistryPrepare` to `RegistrySafeMode`.
+2. Resolves module dependencies.
+3. Builds executable phase chains.
+4. Calls each module's `Initialize()` in dependency order.
+5. Records each module after its initialization succeeds.
+6. Transitions to `RegistryInitialized` after all modules succeed.
+
+The Registry completes dependency and phase validation before invoking module initialization callbacks.
+
+### Initialization order
+
+Modules initialize in dependency order.
+
+For example, if the dependencies are:
+
+```text
+A
+|
+v
+B
+|
+v
+C
+```
+
+The initialization order is:
+
+```text
+A.Initialize()
+B.Initialize()
+C.Initialize()
+```
+
+A module is initialized only after its dependencies have initialized successfully.
+
+Modules without dependency relationships have no guaranteed relative order.
+
+### Implementing Initialize
+
+A module uses `Initialize()` to prepare the resources required by its services.
+
+```go
+type CacheModule struct {
+    cache *Cache
+}
+
+func (m *CacheModule) Initialize() status.Status {
+    cache, err := NewCache()
+    if err != nil {
+        return status.InternalWrap(err, "initialize cache")
+    }
+
+    m.cache = cache
+    return status.OkStatus()
+}
+```
+
+The example illustrates the callback contract. A concrete implementation should use the error-conversion conventions of the libraries it integrates with.
+
+## Service synchronization
+
+The Registry assigns the same `*LockToken` to every registered module through `SetToken()`.
+
+A module must retain this exact pointer:
+
+```go
+type CacheModule struct {
+    token *module.LockToken
+    cache *Cache
+}
+
+func (m *CacheModule) SetToken(token *module.LockToken) {
+    m.token = token
+}
+```
+
+The token coordinates module service execution with Registry lifecycle transitions.
+
+A module service should hold the token's read lock for the complete operation:
+
+```go
+func (m *CacheModule) Get(key string) (Value, status.Status) {
+    m.token.ModuleLock()
+    defer m.token.ModuleUnlock()
+
+    if m.token.Phase != module.RegistryInitialized {
+        return Value{}, status.FailedPreconditionErrorf(
+            "module registry is not initialized",
+        )
+    }
+
+    return m.cache.Get(key)
+}
+```
+
+The Registry uses the exclusive lock when changing lifecycle state.
+
+This synchronization ensures that:
+
+- Initialization and finalization cannot race with active module services.
+- Finalization waits for existing services to finish.
+- New services cannot enter after the Registry starts finalizing.
+- Modules observe lifecycle transitions through the shared token.
+
+Do not copy the token, replace it, or modify its phase directly.
+
+## Initialization failure
+
+If dependency resolution or phase validation fails, the Registry enters `RegistryFailed` before any module initialization callback runs.
+
+If a module's `Initialize()` returns an error:
+
+1. The Registry records the startup error.
+2. The Registry enters `RegistryFailed`.
+3. Initialization stops immediately.
+4. Later modules are not initialized.
+5. Previously initialized modules remain recorded.
+
+The Registry does not automatically roll back successful initialization callbacks.
+
+For example:
+
+```text
+A.Initialize() -> OK
+B.Initialize() -> Error
+C.Initialize() -> Not called
+```
+
+The Registry retains A in its initialized-module list. The application must call `Finalize()` to release A's resources.
+
+```go
+if st := registry.Initialize(); st.IsError() {
+    cleanupStatus := registry.Finalize()
+
+    if cleanupStatus.IsError() {
+        // Handle cleanup failure.
+    }
+
+    return st
+}
+```
+
+The initialization error and cleanup error represent different failures. Handle them separately when both matter to the application.
+
+## Finalization
+
+Call `Finalize()` when the Registry is no longer needed:
+
+```go
+if st := registry.Finalize(); st.IsError() {
+    return st
+}
+```
+
+Finalization performs the following operations:
+
+1. Acquires the exclusive lifecycle lock.
+2. Transitions the Registry to `RegistryFinalizing`.
+3. Waits for active module services to finish.
+4. Takes ownership of the successfully initialized module list.
+5. Calls `Finalize()` in reverse initialization order.
+6. Transitions to `RegistryFinalized` if cleanup succeeds.
+
+Only modules whose `Initialize()` completed successfully are finalized.
+
+### Finalization order
+
+Finalization reverses initialization order so that dependent modules are released before the modules they depend on.
+
+For example:
+
+```text
+Initialization:
+    A -> B -> C
+
+Finalization:
+    C -> B -> A
+```
+
+This allows C to release resources that depend on B before B releases its own resources.
+
+### Implementing Finalize
+
+A module releases resources that it owns:
+
+```go
+func (m *CacheModule) Finalize() status.Status {
+    if m.cache == nil {
+        return status.OkStatus()
+    }
+
+    if err := m.cache.Close(); err != nil {
+        return status.InternalWrap(err, "finalize cache")
+    }
+
+    m.cache = nil
+    return status.OkStatus()
+}
+```
+
+Implement finalization defensively. It should release resources safely and avoid assuming that unrelated modules have already been finalized.
+
+## Finalization errors
+
+A failure in one module's `Finalize()` does not stop cleanup of the remaining modules.
+
+The Registry:
+
+- Continues invoking the remaining finalization callbacks.
+- Preserves the first error returned.
+- Records that error as the Registry startup error.
+- Enters `RegistryFailed` after cleanup attempts finish.
+
+For example:
+
+```text
+C.Finalize() -> OK
+B.Finalize() -> Error
+A.Finalize() -> OK
+```
+
+All three callbacks run. The Registry returns B's error and enters `RegistryFailed`.
+
+The initialized-module list is consumed before callbacks are invoked. Consequently, a failed finalization callback is not automatically retried by a later `Finalize()` call.
+
+Modules should therefore make their own cleanup operations robust and report failures accurately.
+
+## One-shot lifecycle operations
+
+`Initialize()` and `Finalize()` are both one-shot operations.
+
+The Registry uses `sync.Once` to ensure each operation executes at most once. Concurrent callers wait for the first execution and receive its result.
+
+Important consequences:
+
+- Repeated successful `Initialize()` calls do not initialize modules again.
+- Repeated successful `Finalize()` calls do not finalize modules again.
+- A failed initialization is not automatically retried.
+- A failed finalization is not automatically retried.
+
+Treat a Registry as a lifecycle-bound object. Create a new Registry when a new independent initialization cycle is required.
+
+## Startup error
+
+The Registry exposes the recorded startup or finalization error through `StartupError()`.
+
+```go
+if st := registry.StartupError(); st.IsError() {
+    // Inspect the recorded failure.
+}
+```
+
+`SetStartupError()` can also set or clear the recorded error:
+
+```go
+registry.SetStartupError(
+    status.InvalidArgumentErrorf("invalid startup configuration"),
+)
+
+// Clear the recorded error.
+registry.SetStartupError(status.OkStatus())
+```
+
+A successful initialization clears the recorded error. Successful finalization also clears it.
+
+## Lifecycle guidelines
+
+When implementing modules:
+
+- Acquire external resources in `Initialize()`.
+- Release owned resources in `Finalize()`.
+- Keep initialization and finalization responsibilities within the module that owns the resource.
+- Retain the Registry-provided `LockToken`.
+- Protect module services with the token's read lock.
+- Do not start services before the Registry reaches `RegistryInitialized`.
+- Do not assume initialization failure automatically rolls back previously initialized modules.
+- Make cleanup safe and report failures through `status.Status`.
+
+## Related topics
+
+- [Module Overview](./overview)
+- [Module and Registry](./registry)
+- [Execution Phases](./phases)
+- [Module Types](./types)
+- [Developing Modules](./developing)
+
+继续
+思考了 12s
+
+---
+title: Module Types
+description: Understand module type classification and how it relates to module capabilities, phase participation, and lifecycle.
+---
+
+# Module Types
+
+Melon's module system uses `module.Type` to identify the functional category of a module.
+
+A module type describes **what capability a module provides**. It is independent of the module's lifecycle, dependency relationships, and request-processing phase participation.
+
+This separation allows the framework to manage different kinds of modules through one common `module.Module` contract.
+
+## The Type definition
+
+The foundation module package defines `Type` as an unsigned integer:
+
+```go
+type Type uint8
+```
+
+The `Module` interface exposes the type through:
+
+```go
+Type() Type
+```
+
+The framework and higher-level packages can define type constants for their respective module categories.
+
+For example, the Web module package defines its own Web module type:
+
+```go
+const WebType module.Type = 1
+```
+
+A module returns its category through its implementation:
+
+```go
+func (m *MyModule) Type() module.Type {
+    return MyModuleType
+}
+```
+
+Use the type definitions provided by the package that owns the module category. Avoid assigning arbitrary values that could conflict with other framework module types.
+
+## Type is independent of phase participation
+
+A module's type does not determine whether it participates in request processing.
+
+These concerns are represented separately:
+
+| Concern | API | Responsibility |
+| --- | --- | --- |
+| Functional category | `Type()` | Identifies the module's capability category. |
+| Static phase participation | `Phases()` | Declares the phases and participation modes. |
+| Runtime phase activity | `ActiveMode()` | Reports whether the module is active in a phase. |
+| Dependency ordering | `Dependencies()` | Declares which modules must be initialized first. |
+| Lifecycle | `Initialize()` / `Finalize()` | Manages module resources. |
+
+For example, two modules can have different types but participate in the same phase. Modules of the same type can also participate in different phases or provide capabilities without entering an executable phase chain.
+
+Do not use `Type()` as a substitute for `Phases()` or `Dependencies()`.
+
+## Foundation modules and higher-level modules
+
+The `module` package defines the common module contract and Registry. It does not require every module to provide HTTP functionality.
+
+Higher-level framework packages can extend the foundation contract with capabilities specific to their domain.
+
+For example, the Web layer defines a Web module contract that embeds `module.Module` and adds Web-specific declarations:
+
+```go
+type WebModule interface {
+    module.Module
+
+    Controllers() []Controllers
+    Filters() []FilterRule
+    FilterChains() []FilterChainRule
+    MiddleWares() []MiddleWare
+}
+```
+
+This means a Web module retains all foundation module responsibilities while also exposing its Web integration points.
+
+The distinction is architectural:
+
+- `module.Module` defines the common framework contract.
+- `module.Type` identifies a module category.
+- Higher-level interfaces define additional capabilities for their respective framework layers.
+
+## Implementing a module type
+
+A concrete module should return the type constant belonging to its category.
+
+A simplified example:
+
+```go
+type MyModule struct {
+    token *module.LockToken
+}
+
+func (m *MyModule) Name() string {
+    return "my-module"
+}
+
+func (m *MyModule) Type() module.Type {
+    return MyModuleType
+}
+
+func (m *MyModule) SetToken(token *module.LockToken) {
+    m.token = token
+}
+```
+
+The remaining methods required by `module.Module` must also be implemented, including phase declarations, dependencies, lifecycle callbacks, runtime activity, and configuration triggers.
+
+If the module belongs to a higher-level category, implement that layer's extended interface as well.
+
+## Design guidelines
+
+When defining or using module types:
+
+- Use a type constant owned by the package defining the category.
+- Keep type classification separate from phase declarations.
+- Do not infer module execution behavior from its type.
+- Use interface composition when a higher-level module needs additional capabilities.
+- Keep the foundation `module.Module` contract independent of Web-specific concerns.
+
+## Related topics
+
+- [Module Overview](./overview)
+- [Module and Registry](./registry)
+- [Execution Phases](./phases)
+- [Module Lifecycle](./lifecycle)
+- [Developing Modules](./developing)
+
+继续
+思考了 13s
+
+---
+title: Developing Modules
+description: Learn how to implement, register, initialize, and integrate modules with Melon's module framework.
+---
+
+# Developing Modules
+
+A Melon module implements the common `module.Module` interface. It can provide framework capabilities, participate in request-processing phases, declare dependencies on other modules, and respond to configuration changes.
+
+This guide covers the implementation contract and the integration workflow.
+
+## 1. Implement the Module interface
+
+Every module must implement the following interface:
+
+```go
+type Module interface {
+    Name() string
+    Type() Type
+    Phases() []Phase
+
+    Initialize() status.Status
+    Finalize() status.Status
+
+    SetToken(token *LockToken)
+    Dependencies() []string
+    ActiveMode(PhaseSequence) PhaseActive
+
+    kconfig.ConfigTrigger
+}
+```
+
+The implementation is responsible for:
+
+| Method | Responsibility |
+| --- | --- |
+| `Name()` | Return a unique, non-empty module name. |
+| `Type()` | Return the module's functional category. |
+| `Phases()` | Declare phase participation and its mode. |
+| `Initialize()` | Initialize resources required by the module. |
+| `Finalize()` | Release resources owned by the module. |
+| `SetToken()` | Retain the Registry's shared lifecycle lock token. |
+| `Dependencies()` | Declare module dependencies by name. |
+| `ActiveMode()` | Determine whether the module is active in a request phase. |
+| `Prefix()` | Identify the configuration trigger. |
+| `ChangeValidate()` | Validate a configuration transition. |
+| `Apply()` | Apply a validated configuration transition. |
+
+A module does not need to participate in an executable request phase to be registered or initialized.
+
+## 2. Declare module identity and dependencies
+
+Module names are Registry identifiers. They must be non-empty and unique within a Registry.
+
+```go
+func (m *ExampleModule) Name() string {
+    return "example"
+}
+```
+
+Declare dependencies using the names of other registered modules:
+
+```go
+func (m *ExampleModule) Dependencies() []string {
+    return []string{
+        "configuration",
+        "logger",
+    }
+}
+```
+
+Registry resolves dependencies through topological sorting.
+
+If module B depends on module A:
+
+- A is initialized before B.
+- B is finalized before A.
+- A precedes B when both participate in the same phase.
+- Configuration callbacks follow dependency order.
+
+Dependencies must refer to registered modules. Self-dependencies, missing dependencies, and dependency cycles cause Registry initialization to fail.
+
+Do not rely on registration order to express dependencies.
+
+## 3. Declare phase participation
+
+A module declares its phase participation through `Phases()`.
+
+```go
+func (m *ExampleModule) Phases() []module.Phase {
+    return []module.Phase{
+        {
+            PhaseSeq:  module.PHASE_PRE_ACCESS,
+            ShouldRun: module.PHASE_EXECUTEABLE,
+        },
+    }
+}
+```
+
+A module can participate in multiple phases:
+
+```go
+func (m *ExampleModule) Phases() []module.Phase {
+    return []module.Phase{
+        {
+            PhaseSeq:  module.PHASE_PRE_ACCESS,
+            ShouldRun: module.PHASE_EXECUTEABLE,
+        },
+        {
+            PhaseSeq:  module.PHASE_LOG,
+            ShouldRun: module.PHASE_EXECUTEABLE,
+        },
+    }
+}
+```
+
+There are two participation modes:
+
+- `PHASE_EXECUTEABLE`: include the module in the corresponding executable phase chain.
+- `PHASE_VARIABLE`: register the module as a variable provider without including it in the executable phase chain.
+
+A module that provides on-demand capabilities should use the appropriate functional interface and declare its participation mode accordingly.
+
+The phase declaration is static. Runtime activity is determined separately through `ActiveMode()`.
+
+## 4. Implement runtime activity
+
+`ActiveMode()` determines whether the module is active in a particular phase for the current request.
+
+```go
+func (m *ExampleModule) ActiveMode(
+    phase module.PhaseSequence,
+) module.PhaseActive {
+    if !m.enabled {
+        return module.PHASE_IDLE
+    }
+
+    if phase == module.PHASE_PRE_ACCESS {
+        return module.PHASE_ACTIVE
+    }
+
+    return module.PHASE_IDLE
+}
+```
+
+The distinction is important:
+
+- `Phases()` declares which phases the module can participate in.
+- `ActiveMode()` determines whether it participates for a particular request.
+
+Returning `PHASE_IDLE` does not remove the module from Registry or change its static phase declaration.
+
+## 5. Manage the shared LockToken
+
+Registry supplies every registered module with the same `*module.LockToken` through `SetToken()`.
+
+Retain the supplied pointer:
+
+```go
+type ExampleModule struct {
+    token *module.LockToken
+}
+
+func (m *ExampleModule) SetToken(token *module.LockToken) {
+    m.token = token
+}
+```
+
+Do not create a copy of the token or modify its `Phase` field.
+
+Before providing a module service, acquire the shared read lock and check the Registry lifecycle state:
+
+```go
+func (m *ExampleModule) Serve() status.Status {
+    if m.token == nil {
+        return status.InternalWrap(nil, "module token is not initialized")
+    }
+
+    m.token.ModuleLock()
+    defer m.token.ModuleUnlock()
+
+    switch m.token.Phase {
+    case module.RegistryInitialized, module.RegistrySafeMode:
+        // Provide the module service.
+    default:
+        return status.InternalWrap(nil, "module is not available")
+    }
+
+    return status.OkStatus()
+}
+```
+
+The example illustrates the synchronization pattern; use the appropriate status constructors for the actual error conditions in your implementation.
+
+Follow these rules:
+
+1. Acquire the read lock before checking `Phase`.
+2. Only provide services in `RegistryInitialized` or `RegistrySafeMode`.
+3. Hold the lock throughout the service operation.
+4. Release it with `ModuleUnlock()` when the operation completes.
+5. Never retain the lock beyond the operation.
+6. Never modify Registry lifecycle state from a module.
+
+The Registry uses the exclusive lock for lifecycle transitions. This ensures that finalization waits for active module services to finish and prevents new services from starting after the Registry leaves an available state.
+
+## 6. Implement the lifecycle
+
+`Initialize()` is called in dependency order after Registry has successfully built its dependency graph and phase chains.
+
+```go
+func (m *ExampleModule) Initialize() status.Status {
+    // Initialize resources owned by this module.
+    return status.OkStatus()
+}
+```
+
+`Finalize()` releases resources acquired by the module:
+
+```go
+func (m *ExampleModule) Finalize() status.Status {
+    // Release resources owned by this module.
+    return status.OkStatus()
+}
+```
+
+Lifecycle implementation guidelines:
+
+- Initialize only resources owned by the module.
+- Do not assume unrelated modules have initialized unless they are declared dependencies.
+- Release resources in `Finalize()`.
+- Make cleanup safe for partially used resources.
+- Do not assume `Finalize()` will be called for a module whose `Initialize()` failed.
+
+Registry records a module only after its initialization succeeds. If a later module fails, Registry preserves the successfully initialized modules so that mainline can invoke `Finalize()` to clean them up.
+
+Finalization runs in reverse initialization order.
+
+## 7. Handle configuration changes
+
+`module.Module` embeds `kconfig.ConfigTrigger`.
+
+Implement the configuration trigger methods using the exact interface signatures:
+
+```go
+func (m *ExampleModule) Prefix() string {
+    return "example"
+}
+
+func (m *ExampleModule) ChangeValidate(
+    onlineConf *kconfig.ConfigView,
+    loadConf *kconfig.ConfigView,
+) status.Status {
+    // Validate the proposed configuration.
+    return status.OkStatus()
+}
+
+func (m *ExampleModule) Apply(
+    onlineConf *kconfig.ConfigView,
+    loadConf *kconfig.ConfigView,
+) {
+    // Apply the validated configuration.
+}
+```
+
+The configuration manager invokes Registry as the unified trigger. Registry delegates to modules in dependency order.
+
+The processing model has two stages:
+
+1. **Validation:** every module validates the proposed configuration. The first validation failure stops the process.
+2. **Application:** only after all modules pass validation does Registry invoke their `Apply()` methods.
+
+Do not perform irreversible configuration changes in `ChangeValidate()`. Put configuration application logic in `Apply()`.
+
+## 8. Register modules with Registry
+
+Create a Registry and register modules before initialization:
+
+```go
+registry := module.NewRegistry()
+
+if st := registry.AddModules(
+    moduleA,
+    moduleB,
+    moduleC,
+); st.IsError() {
+    return st
+}
+```
+
+`AddModules()` validates the complete batch before registration. If validation fails, none of the modules in that batch are registered.
+
+Registration must happen while Registry is in `RegistryPrepare`.
+
+After registration, initialize Registry:
+
+```go
+if st := registry.Initialize(); st.IsError() {
+    // Clean up modules whose initialization succeeded.
+    _ = registry.Finalize()
+    return st
+}
+```
+
+`Initialize()` builds the dependency order and phase chains before invoking module initialization callbacks.
+
+Do not register additional modules after initialization has started.
+
+## 9. Use Registry at runtime
+
+After successful initialization, the application can retrieve modules and inspect the phase chains.
+
+```go
+// Retrieve a module by name.
+m := registry.Get("example")
+
+// Check whether a module is registered.
+exists := registry.Has("example")
+
+// Get modules in dependency order.
+modules := registry.SortedModules()
+
+// Get modules participating in a specific phase.
+phaseModules := registry.PhaseModules(module.PHASE_PRE_ACCESS)
+```
+
+These normal Registry accessors require the Registry to be initialized.
+
+For runtime module services, use the shared `LockToken` synchronization pattern described earlier. Do not treat a successful Registry lookup as permission to bypass lifecycle synchronization.
+
+## 10. Finalize modules
+
+When the application shuts down, invoke Registry finalization:
+
+```go
+if st := registry.Finalize(); st.IsError() {
+    return st
+}
+```
+
+Do not invoke individual module `Finalize()` methods from mainline.
+
+Registry owns the successfully initialized module list and performs cleanup in reverse initialization order. It continues cleanup after an individual module reports an error and returns the first cleanup error.
+
+Finalization is one-shot. A later call returns the cached result and does not retry module callbacks.
+
+## 11. Implementation checklist
+
+Before integrating a module, ensure that it satisfies the following requirements:
+
+- [ ] Implements the complete `module.Module` interface.
+- [ ] Returns a unique, non-empty name.
+- [ ] Returns the appropriate module type.
+- [ ] Declares all required dependencies.
+- [ ] Declares valid phase participation.
+- [ ] Implements runtime phase activity.
+- [ ] Retains the shared `LockToken` pointer.
+- [ ] Uses read-lock synchronization when providing services.
+- [ ] Initializes resources in `Initialize()`.
+- [ ] Releases owned resources in `Finalize()`.
+- [ ] Implements the configuration trigger methods.
+- [ ] Is registered before Registry initialization.
+- [ ] Does not independently manage its Registry lifecycle.
+
+## Related topics
+
+- [Module Overview](./overview)
+- [Module and Registry](./registry)
+- [Execution Phases](./phases)
+- [Module Lifecycle](./lifecycle)
+- [Module Types](./types)

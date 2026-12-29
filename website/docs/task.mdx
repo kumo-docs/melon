@@ -1,0 +1,167 @@
+---
+title: Task
+description: Creating, scheduling, running, and managing background tasks in Melon.
+---
+
+# Task
+
+Tasks allow applications to execute work outside the normal request/response cycle. They work similarly to cron jobs and can run either on demand or according to a schedule.
+
+Typical use cases include:
+
+- Periodically reporting memory and goroutine statistics.
+- Triggering garbage collection.
+- Cleaning up log files.
+- Running scheduled maintenance jobs.
+
+## Creating a Task
+
+Create a task with `NewTask`:
+
+```go
+package main
+
+import (
+    "context"
+    "fmt"
+
+    "github.com/kumo-go/melon/core/task"
+)
+
+func main() {
+    tk := task.NewTask("tk1", "0 12 * * * *", func(ctx context.Context) error {
+        fmt.Println("tk1")
+        return nil
+    })
+
+    task.AddTask("tk1", tk)
+    task.StartTask()
+    defer task.StopTask()
+}
+```
+
+The `NewTask` function accepts three arguments:
+
+```go
+NewTask(tname string, spec string, f TaskFunc) *Task
+```
+
+- `tname`: The task name.
+- `spec`: The task schedule, expressed as a cron-style specification.
+- `f`: The function executed when the task runs.
+
+Register tasks with `AddTask`, then call `StartTask` to start the scheduler. Call `StopTask` when the scheduler is no longer needed.
+
+## Testing a Task
+
+You can execute a task directly to test its function:
+
+```go
+err := tk.Run()
+if err != nil {
+    t.Fatal(err)
+}
+```
+
+## Schedule Specification
+
+The `spec` argument determines when a task runs. The schedule uses six fields:
+
+| Field | Allowed values | Description |
+| --- | --- | --- |
+| Second | 0–59 | Second of the minute |
+| Minute | 0–59 | Minute of the hour |
+| Hour | 0–23 | Hour of the day |
+| Day | 1–31 | Day of the month |
+| Month | 1–12 | Month of the year |
+| Weekday | 0–6 | Day of the week; 0 is Sunday |
+
+### Special Characters
+
+| Character | Description | Example |
+| --- | --- | --- |
+| `*` | Matches every possible value in the field. | `*` |
+| `,` | Separates multiple values. | `2,4` |
+| `-` | Specifies a range of values. | `1-5` |
+| `/n` | Specifies a step interval. | `*/10` |
+
+For example, `*/10` in the minute field means every ten minutes.
+
+### Schedule Examples
+
+```text
+# Run every 30 seconds.
+0/30 * * * * *
+
+# Run at 21:43 every day.
+0 43 21 * * *
+
+# Run at 05:15 every day.
+0 15 5 * * *
+
+# Run at 17:00 every day.
+0 0 17 * * *
+
+# Run at 17:00 every Monday.
+0 0 17 * * 1
+
+# Run at 17:00 and 17:10 every Sunday, Tuesday, and Wednesday.
+0 0,10 17 * * 0,2,3
+
+# Run every minute from 17:00 through 17:10 on the first day of every month.
+0 0-10 17 1 * *
+
+# Run at midnight on the first and fifteenth of each month,
+# and every Monday.
+0 0 0 1,15 * 1
+
+# Run at 04:42 on the first day of every month.
+0 42 4 1 * *
+
+# Run at 21:00 every day from Monday through Saturday.
+0 0 21 * * 1-6
+
+# Run every ten minutes.
+0 */10 * * * *
+
+# Run every minute during the 01:00 hour.
+0 * 1 * * *
+
+# Run at 01:00 every day.
+0 0 1 * * *
+
+# Run at the beginning of every hour.
+0 0 * * * *
+
+# Run at 08:02, 11:02, 14:02, 17:02, and 20:02 every day.
+0 2 8-20/3 * * *
+
+# Run at 05:30 on the first and fifteenth of every month.
+0 30 5 1,15 * *
+```
+
+## Debug Utilities
+
+The former debug module has been moved into Melon's `utils` module.
+
+It provides utilities for displaying key/value pairs:
+
+- `Display()`: Prints the formatted result to the console.
+- `GetDisplayString()`: Returns the formatted result as a string.
+
+For example:
+
+```go
+utils.Display("v1", 1, "v2", 2, "v3", 3)
+```
+
+The output contains the caller information and the supplied variables:
+
+```text
+[Variables]
+v1 = 1
+v2 = 2
+v3 = 3
+```
+
+The display utilities can also inspect pointer values and nested structures, making them useful when debugging complex data structures.

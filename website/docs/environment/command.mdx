@@ -1,0 +1,38 @@
+---
+title: Go Get Introduction
+description: How to use the Go get command to manage Melon dependencies and versions.
+---
+
+# Get Command
+
+The `go get` command is used to add or update dependencies in a Go module. Run it from the project root directory.
+
+## Specify Version
+
+To download a specific version of Melon, run:
+
+```shell
+go get github.com/kumo-go/melon@v0.6.0
+```
+
+This command downloads Melon version `v0.6.0` and updates the project's module dependencies.
+
+Go module versions correspond to tags in the source repository. You can browse available versions in the [Melon tags](https://github.com/kumo-go/melon/tags).
+
+## Latest Stable Version
+
+To download the latest available release, use the `latest` version selector:
+
+```shell
+go get github.com/kumo-go/melon@latest
+```
+
+## Using a Specific Branch
+
+To use code from a specific branch, replace `<branch>` with the branch name:
+
+```shell
+go get github.com/kumo-go/melon@<branch>
+```
+
+This is useful when you need to try features that have not yet been included in a stable release.

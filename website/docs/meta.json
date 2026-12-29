@@ -1,6 +1,15 @@
 {
   "pages": [
     "overview",
-    "configure"
+    "configure",
+    "cache",
+    "environment",
+    "module",
+    "i18n",
+    "logs",
+    "validation",
+    "task",
+    "orm",
+    "qa"
   ]
 }

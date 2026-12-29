@@ -1,0 +1,356 @@
+---
+title: Module Lifecycle
+description: Understand module initialization, service synchronization, failure handling, and finalization in Melon.
+---
+
+# Module Lifecycle
+
+Every Melon module follows a lifecycle managed by `module.Registry`.
+
+The Registry controls when modules are initialized, when their services can run, and when their resources are released. Modules implement lifecycle callbacks, while the framework coordinates their execution and synchronization.
+
+The lifecycle has two primary operations:
+
+- `Initialize()` builds the Registry and initializes registered modules.
+- `Finalize()` releases resources belonging to successfully initialized modules.
+
+## Lifecycle states
+
+The Registry exposes its current state through `Phase()`.
+
+| State | Description |
+| --- | --- |
+| `RegistryPrepare` | Initial state. Modules can be registered. |
+| `RegistrySafeMode` | Registry construction and module initialization are in progress. |
+| `RegistryInitialized` | All modules initialized successfully. Normal module services are available. |
+| `RegistryFinalizing` | Shutdown is in progress. New module services are blocked. |
+| `RegistryFinalized` | Finalization completed successfully. |
+| `RegistryFailed` | Initialization or finalization failed. |
+
+The normal lifecycle is:
+
+```text
+RegistryPrepare
+      |
+      v
+RegistrySafeMode
+      |
+      v
+RegistryInitialized
+      |
+      v
+RegistryFinalizing
+      |
+      v
+RegistryFinalized
+```
+
+An initialization or finalization failure moves the Registry to `RegistryFailed`.
+
+## Initialization
+
+Register all modules before calling `Initialize()`.
+
+```go
+registry := module.NewRegistry()
+
+if st := registry.AddModules(
+    configModule,
+    loggerModule,
+    accessModule,
+); st.IsError() {
+    return st
+}
+
+if st := registry.Initialize(); st.IsError() {
+    return st
+}
+```
+
+Initialization performs several operations:
+
+1. Transitions the Registry from `RegistryPrepare` to `RegistrySafeMode`.
+2. Resolves module dependencies.
+3. Builds executable phase chains.
+4. Calls each module's `Initialize()` in dependency order.
+5. Records each module after its initialization succeeds.
+6. Transitions to `RegistryInitialized` after all modules succeed.
+
+The Registry completes dependency and phase validation before invoking module initialization callbacks.
+
+### Initialization order
+
+Modules initialize in dependency order.
+
+For example, if the dependencies are:
+
+```text
+A
+|
+v
+B
+|
+v
+C
+```
+
+The initialization order is:
+
+```text
+A.Initialize()
+B.Initialize()
+C.Initialize()
+```
+
+A module is initialized only after its dependencies have initialized successfully.
+
+Modules without dependency relationships have no guaranteed relative order.
+
+### Implementing Initialize
+
+A module uses `Initialize()` to prepare the resources required by its services.
+
+```go
+type CacheModule struct {
+    cache *Cache
+}
+
+func (m *CacheModule) Initialize() status.Status {
+    cache, err := NewCache()
+    if err != nil {
+        return status.InternalWrap(err, "initialize cache")
+    }
+
+    m.cache = cache
+    return status.OkStatus()
+}
+```
+
+The example illustrates the callback contract. A concrete implementation should use the error-conversion conventions of the libraries it integrates with.
+
+## Service synchronization
+
+The Registry assigns the same `*LockToken` to every registered module through `SetToken()`.
+
+A module must retain this exact pointer:
+
+```go
+type CacheModule struct {
+    token *module.LockToken
+    cache *Cache
+}
+
+func (m *CacheModule) SetToken(token *module.LockToken) {
+    m.token = token
+}
+```
+
+The token coordinates module service execution with Registry lifecycle transitions.
+
+A module service should hold the token's read lock for the complete operation:
+
+```go
+func (m *CacheModule) Get(key string) (Value, status.Status) {
+    m.token.ModuleLock()
+    defer m.token.ModuleUnlock()
+
+    if m.token.Phase != module.RegistryInitialized {
+        return Value{}, status.FailedPreconditionErrorf(
+            "module registry is not initialized",
+        )
+    }
+
+    return m.cache.Get(key)
+}
+```
+
+The Registry uses the exclusive lock when changing lifecycle state.
+
+This synchronization ensures that:
+
+- Initialization and finalization cannot race with active module services.
+- Finalization waits for existing services to finish.
+- New services cannot enter after the Registry starts finalizing.
+- Modules observe lifecycle transitions through the shared token.
+
+Do not copy the token, replace it, or modify its phase directly.
+
+## Initialization failure
+
+If dependency resolution or phase validation fails, the Registry enters `RegistryFailed` before any module initialization callback runs.
+
+If a module's `Initialize()` returns an error:
+
+1. The Registry records the startup error.
+2. The Registry enters `RegistryFailed`.
+3. Initialization stops immediately.
+4. Later modules are not initialized.
+5. Previously initialized modules remain recorded.
+
+The Registry does not automatically roll back successful initialization callbacks.
+
+For example:
+
+```text
+A.Initialize() -> OK
+B.Initialize() -> Error
+C.Initialize() -> Not called
+```
+
+The Registry retains A in its initialized-module list. The application must call `Finalize()` to release A's resources.
+
+```go
+if st := registry.Initialize(); st.IsError() {
+    cleanupStatus := registry.Finalize()
+
+    if cleanupStatus.IsError() {
+        // Handle cleanup failure.
+    }
+
+    return st
+}
+```
+
+The initialization error and cleanup error represent different failures. Handle them separately when both matter to the application.
+
+## Finalization
+
+Call `Finalize()` when the Registry is no longer needed:
+
+```go
+if st := registry.Finalize(); st.IsError() {
+    return st
+}
+```
+
+Finalization performs the following operations:
+
+1. Acquires the exclusive lifecycle lock.
+2. Transitions the Registry to `RegistryFinalizing`.
+3. Waits for active module services to finish.
+4. Takes ownership of the successfully initialized module list.
+5. Calls `Finalize()` in reverse initialization order.
+6. Transitions to `RegistryFinalized` if cleanup succeeds.
+
+Only modules whose `Initialize()` completed successfully are finalized.
+
+### Finalization order
+
+Finalization reverses initialization order so that dependent modules are released before the modules they depend on.
+
+For example:
+
+```text
+Initialization:
+    A -> B -> C
+
+Finalization:
+    C -> B -> A
+```
+
+This allows C to release resources that depend on B before B releases its own resources.
+
+### Implementing Finalize
+
+A module releases resources that it owns:
+
+```go
+func (m *CacheModule) Finalize() status.Status {
+    if m.cache == nil {
+        return status.OkStatus()
+    }
+
+    if err := m.cache.Close(); err != nil {
+        return status.InternalWrap(err, "finalize cache")
+    }
+
+    m.cache = nil
+    return status.OkStatus()
+}
+```
+
+Implement finalization defensively. It should release resources safely and avoid assuming that unrelated modules have already been finalized.
+
+## Finalization errors
+
+A failure in one module's `Finalize()` does not stop cleanup of the remaining modules.
+
+The Registry:
+
+- Continues invoking the remaining finalization callbacks.
+- Preserves the first error returned.
+- Records that error as the Registry startup error.
+- Enters `RegistryFailed` after cleanup attempts finish.
+
+For example:
+
+```text
+C.Finalize() -> OK
+B.Finalize() -> Error
+A.Finalize() -> OK
+```
+
+All three callbacks run. The Registry returns B's error and enters `RegistryFailed`.
+
+The initialized-module list is consumed before callbacks are invoked. Consequently, a failed finalization callback is not automatically retried by a later `Finalize()` call.
+
+Modules should therefore make their own cleanup operations robust and report failures accurately.
+
+## One-shot lifecycle operations
+
+`Initialize()` and `Finalize()` are both one-shot operations.
+
+The Registry uses `sync.Once` to ensure each operation executes at most once. Concurrent callers wait for the first execution and receive its result.
+
+Important consequences:
+
+- Repeated successful `Initialize()` calls do not initialize modules again.
+- Repeated successful `Finalize()` calls do not finalize modules again.
+- A failed initialization is not automatically retried.
+- A failed finalization is not automatically retried.
+
+Treat a Registry as a lifecycle-bound object. Create a new Registry when a new independent initialization cycle is required.
+
+## Startup error
+
+The Registry exposes the recorded startup or finalization error through `StartupError()`.
+
+```go
+if st := registry.StartupError(); st.IsError() {
+    // Inspect the recorded failure.
+}
+```
+
+`SetStartupError()` can also set or clear the recorded error:
+
+```go
+registry.SetStartupError(
+    status.InvalidArgumentErrorf("invalid startup configuration"),
+)
+
+// Clear the recorded error.
+registry.SetStartupError(status.OkStatus())
+```
+
+A successful initialization clears the recorded error. Successful finalization also clears it.
+
+## Lifecycle guidelines
+
+When implementing modules:
+
+- Acquire external resources in `Initialize()`.
+- Release owned resources in `Finalize()`.
+- Keep initialization and finalization responsibilities within the module that owns the resource.
+- Retain the Registry-provided `LockToken`.
+- Protect module services with the token's read lock.
+- Do not start services before the Registry reaches `RegistryInitialized`.
+- Do not assume initialization failure automatically rolls back previously initialized modules.
+- Make cleanup safe and report failures through `status.Status`.
+
+## Related topics
+
+- [Module Overview](./overview)
+- [Module and Registry](./registry)
+- [Execution Phases](./phases)
+- [Module Types](./types)
+- [Developing Modules](./developing)

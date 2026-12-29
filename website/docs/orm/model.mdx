@@ -1,0 +1,591 @@
+---
+title: Model
+description: Define and register ORM models, configure fields and indexes, map Go types to database types, and declare model relationships.
+---
+
+# ORM Model
+
+Melon's ORM requires models to be registered before they can be used. During registration, Melon performs checks on model definitions and relationships, helping identify invalid configurations and relationship constraints.
+
+Model definitions also affect [automatic table creation](./cmd.md).
+
+Melon uses Go struct tags to configure model fields. Multiple options are separated by semicolons (`;`), while multiple values for the same option are separated by commas (`,`).
+
+For example:
+
+```go
+orm:"null;rel(fk)"
+```
+
+## Registering Models
+
+There are three ways to register models:
+
+- `RegisterModel(models ...interface{})`: Register one or more models.
+- `RegisterModelWithPrefix(prefix string, models ...interface{})`: Register models with a prefix added to their table names.
+- `RegisterModelWithSuffix(suffix string, models ...interface{})`: Register models with a suffix added to their table names.
+
+For example:
+
+```go
+RegisterModelWithPrefix("tab_", &User{})
+```
+
+The resulting table name is `tab_user`.
+
+Similarly:
+
+```go
+RegisterModelWithSuffix("_tab", &User{})
+```
+
+The resulting table name is `user_tab`.
+
+## Basic Usage
+
+### Table Name
+
+By default, Melon ORM converts model names to snake case when determining table names.
+
+Examples:
+
+| Model name | Table name |
+|---|---|
+| `AuthUser` | `auth_user` |
+| `Auth_User` | `auth__user` |
+| `DB_AuthUser` | `d_b__auth_user` |
+
+You can also specify a table name by implementing the `TableName` interface:
+
+```go
+type User struct {
+    Id   int
+    Name string
+}
+
+func (u *User) TableName() string {
+    return "auth_user"
+}
+```
+
+You can additionally add a prefix or suffix when registering a model. See [Registering Models](#registering-models).
+
+### Column
+
+Use the `column` option to specify a database column name:
+
+```go
+Name string `orm:"column(user_name)"`
+```
+
+### Ignoring Fields
+
+Use `-` to exclude a field from ORM mapping:
+
+```go
+type User struct {
+    // ...
+    AnyField string `orm:"-"`
+    // ...
+}
+```
+
+### Indexes
+
+You can define indexes and unique indexes using struct tags.
+
+To create a regular index:
+
+```go
+Name string `orm:"index"`
+```
+
+To create a unique index:
+
+```go
+Name string `orm:"unique"`
+```
+
+You can also define indexes by implementing the corresponding model interfaces:
+
+```go
+type User struct {
+    Id    int
+    Name  string
+    Email string
+}
+
+// Define a composite index.
+func (u *User) TableIndex() [][]string {
+    return [][]string{
+        {"Id", "Name"},
+    }
+}
+
+// Define a composite unique index.
+func (u *User) TableUnique() [][]string {
+    return [][]string{
+        {"Name", "Email"},
+    }
+}
+```
+
+### Primary Keys
+
+Use the `auto` option to designate an auto-incrementing primary key.
+
+Supported Go types are `int`, `int32`, `int64`, `uint`, `uint32`, and `uint64`.
+
+```go
+MyId int32 `orm:"auto"`
+```
+
+If a model does not explicitly define a primary key, a field named `Id` with one of the supported integer types is treated as an auto-incrementing primary key.
+
+To define a primary key without auto-incrementing behavior, use the `pk` option:
+
+```go
+Name string `orm:"pk"`
+```
+
+Non-auto-incrementing and composite primary keys have limited support. Auto-incrementing primary keys are recommended for general use.
+
+**Note:** Although `uint64` is supported as a Go field type, database and driver representations may impose signed integer limitations. Do not assume that the full `uint64` range can be stored.
+
+### Default Values
+
+You can define default values using the Go `default` struct tag:
+
+```go
+type DefaultValueTestEntity struct {
+    Id            int
+    Age           int `default:"12"`
+    AgeInOldStyle int `orm:"default(13);bee()"`
+    AgeIgnore     int
+}
+```
+
+The default-value filter can be added to the global ORM filter chain:
+
+```go
+import (
+    "github.com/kumo-go/melon/client/orm"
+    "github.com/kumo-go/melon/client/orm/filter/bean"
+)
+
+func configureDefaults() {
+    builder := bean.NewDefaultValueFilterChainBuilder(nil, true, true)
+    orm.AddGlobalFilterChain(builder.FilterChain)
+
+    o := orm.NewOrm()
+    _, _ = o.Insert(&User{
+        ID:   1,
+        Name: "Tom",
+    })
+}
+```
+
+The compatibility option controls whether the filter recognizes the older default-value syntax.
+
+The newer syntax uses the Go struct tag:
+
+```go
+Age int `default:"12"`
+```
+
+The older syntax places the default value inside the ORM tag:
+
+```go
+Age int `orm:"default(12)"`
+```
+
+Enable compatibility with the older syntax when configuring the default-value filter if existing models still use it.
+
+### auto_now / auto_now_add
+
+Use `auto_now` and `auto_now_add` to manage timestamp fields automatically:
+
+```go
+Created time.Time `orm:"auto_now_add;type(datetime)"`
+Updated time.Time `orm:"auto_now;type(datetime)"`
+```
+
+- `auto_now`: Updates the timestamp whenever the record is saved.
+- `auto_now_add`: Sets the timestamp when the record is first inserted.
+
+These options do not affect bulk `Update` operations.
+
+### Database Engine
+
+The `TableEngine` interface allows you to specify the storage engine for a model.
+
+This setting is supported for MySQL. If no engine is specified, the database's default engine is used.
+
+```go
+type User struct {
+    Id    int
+    Name  string
+    Email string
+}
+
+// Set the storage engine to InnoDB.
+func (u *User) TableEngine() string {
+    return "INNODB"
+}
+```
+
+## Advanced Usage
+
+### null
+
+Fields are `NOT NULL` by default. Use the `null` option to allow a field to contain `NULL`:
+
+```go
+Name string `orm:"null"`
+```
+
+### size
+
+The default size for string fields is 255, resulting in a `varchar(255)` column.
+
+Use the `size` option to specify a different length:
+
+```go
+Title string `orm:"size(60)"`
+```
+
+This creates a `varchar(60)` column.
+
+### digits / decimals
+
+Use `digits` and `decimals` to configure the precision of `float32` and `float64` fields:
+
+```go
+Money float64 `orm:"digits(12);decimals(4)"`
+```
+
+This specifies a total precision of 12 digits, with 4 digits after the decimal point.
+
+For example:
+
+```text
+12345678.1234
+```
+
+### type
+
+Use the `type` option to specify the database column type.
+
+For a date column:
+
+```go
+Created time.Time `orm:"auto_now_add;type(date)"`
+```
+
+For a datetime column:
+
+```go
+Created time.Time `orm:"auto_now_add;type(datetime)"`
+```
+
+### Time Precision
+
+You can specify the fractional-second precision of a datetime field using `precision`:
+
+```go
+type User struct {
+    // ...
+    Created time.Time `orm:"type(datetime);precision(4)"`
+    // ...
+}
+```
+
+### Comment
+
+Use `description` to add a database column comment:
+
+```go
+type User struct {
+    // ...
+    Status int `orm:"default(1);description(this is status)"`
+    // ...
+}
+```
+
+Do not use quote characters in the `description` value.
+
+## Type Mapping
+
+The following tables describe the recommended mapping between Go field types and database column types. These mappings are also used when generating tables.
+
+All fields are `NOT NULL` by default unless the `null` option is specified.
+
+### MySQL
+
+| Go type or configuration | MySQL type |
+|---|---|
+| `int`, `int32` with `auto` or field name `Id` | `integer AUTO_INCREMENT` |
+| `int64` with `auto` or field name `Id` | `bigint AUTO_INCREMENT` |
+| `uint`, `uint32` with `auto` or field name `Id` | `integer unsigned AUTO_INCREMENT` |
+| `uint64` with `auto` or field name `Id` | `bigint unsigned AUTO_INCREMENT` |
+| `bool` | `bool` |
+| `string` (default size 255) | `varchar(size)` |
+| `string` with `type(char)` | `char(size)` |
+| `string` with `type(text)` | `longtext` |
+| `time.Time` with `type(date)` | `date` |
+| `time.Time` | `datetime` |
+| `byte` | `tinyint unsigned` |
+| `rune` | `integer` |
+| `int` | `integer` |
+| `int8` | `tinyint` |
+| `int16` | `smallint` |
+| `int32` | `integer` |
+| `int64` | `bigint` |
+| `uint` | `integer unsigned` |
+| `uint8` | `tinyint unsigned` |
+| `uint16` | `smallint unsigned` |
+| `uint32` | `integer unsigned` |
+| `uint64` | `bigint unsigned` |
+| `float32` | `double precision` |
+| `float64` | `double precision` |
+| `float64` with `digits` and `decimals` | `numeric(digits, decimals)` |
+
+### SQLite3
+
+| Go type or configuration | SQLite3 type |
+|---|---|
+| `int`, `int32`, `int64`, `uint`, `uint32`, `uint64` with `auto` or field name `Id` | `integer AUTOINCREMENT` |
+| `bool` | `bool` |
+| `string` (default size 255) | `varchar(size)` |
+| `string` with `type(char)` | `character(size)` |
+| `string` with `type(text)` | `text` |
+| `time.Time` with `type(date)` | `date` |
+| `time.Time` | `datetime` |
+| `byte` | `tinyint unsigned` |
+| `rune` | `integer` |
+| `int` | `integer` |
+| `int8` | `tinyint` |
+| `int16` | `smallint` |
+| `int32` | `integer` |
+| `int64` | `bigint` |
+| `uint` | `integer unsigned` |
+| `uint8` | `tinyint unsigned` |
+| `uint16` | `smallint unsigned` |
+| `uint32` | `integer unsigned` |
+| `uint64` | `bigint unsigned` |
+| `float32` | `real` |
+| `float64` | `real` |
+| `float64` with `digits` and `decimals` | `decimal` |
+
+### PostgreSQL
+
+| Go type or configuration | PostgreSQL type |
+|---|---|
+| `int`, `int32`, `int64`, `uint`, `uint32`, `uint64` with `auto` or field name `Id` | `serial` |
+| `bool` | `bool` |
+| `string` without an explicit size | `text` |
+| `string` with an explicit size | `varchar(size)` |
+| `string` with `type(char)` | `char(size)` |
+| `string` with `type(text)` | `text` |
+| `string` with `type(json)` | `json` |
+| `string` with `type(jsonb)` | `jsonb` |
+| `time.Time` with `type(date)` | `date` |
+| `time.Time` | `timestamp with time zone` |
+| `byte` | `smallint CHECK("column" >= 0 AND "column" <= 255)` |
+| `rune` | `integer` |
+| `int` | `integer` |
+| `int8` | `smallint CHECK("column" >= -127 AND "column" <= 128)` |
+| `int16` | `smallint` |
+| `int32` | `integer` |
+| `int64` | `bigint` |
+| `uint` | `bigint CHECK("column" >= 0)` |
+| `uint8` | `smallint CHECK("column" >= 0 AND "column" <= 255)` |
+| `uint16` | `integer CHECK("column" >= 0)` |
+| `uint32` | `bigint CHECK("column" >= 0)` |
+| `uint64` | `bigint CHECK("column" >= 0)` |
+| `float32` | `double precision` |
+| `float64` | `double precision` |
+| `float64` with `digits` and `decimals` | `numeric(digits, decimals)` |
+
+## Relationships
+
+Melon ORM supports several relationship types. Relationship fields are configured with the `rel` and `reverse` options.
+
+### One-to-One
+
+Define a one-to-one relationship using `rel(one)`:
+
+```go
+type User struct {
+    // ...
+    Profile *Profile `orm:"null;rel(one);on_delete(set_null)"`
+    // ...
+}
+```
+
+The reverse side of the relationship uses `reverse(one)`:
+
+```go
+type Profile struct {
+    // ...
+    User *User `orm:"reverse(one)"`
+    // ...
+}
+```
+
+### Many-to-One
+
+Use `rel(fk)` to define a foreign-key relationship:
+
+```go
+type Post struct {
+    // ...
+    User *User `orm:"rel(fk)"`
+    // ...
+}
+```
+
+The reverse relationship uses `reverse(many)`:
+
+```go
+type User struct {
+    // ...
+    Posts []*Post `orm:"reverse(many)"`
+    // ...
+}
+```
+
+### Many-to-Many
+
+Use `rel(m2m)` to define a many-to-many relationship:
+
+```go
+type Post struct {
+    // ...
+    Tags []*Tag `orm:"rel(m2m)"`
+    // ...
+}
+```
+
+The reverse relationship also uses `reverse(many)`:
+
+```go
+type Tag struct {
+    // ...
+    Posts []*Post `orm:"reverse(many)"`
+    // ...
+}
+```
+
+### rel_table / rel_through
+
+These options configure the intermediate table used by a many-to-many relationship.
+
+- `rel_table`: Specifies the name of the automatically generated intermediate table.
+- `rel_through`: Specifies a custom model to use as the intermediate table.
+
+The `rel_through` value uses the format:
+
+```text
+project_path/current_package.ModelName
+```
+
+For example:
+
+```text
+app/models.PostTagRel
+```
+
+The `PostTagRel` model must define relationships to both the `Post` and `Tag` models.
+
+If `rel_table` is specified, `rel_through` is ignored.
+
+Configure the options as follows:
+
+```go
+orm:"rel(m2m);rel_table(the_table_name)"
+```
+
+Or:
+
+```go
+orm:"rel(m2m);rel_through(project_path/current_package.ModelName)"
+```
+
+### on_delete
+
+The `on_delete` option specifies how related records are handled when a referenced record is deleted.
+
+| Option | Behavior | Requirement |
+|---|---|---|
+| `cascade` | Deletes related records. This is the default behavior. | None |
+| `set_null` | Sets the relationship field to `NULL`. | The field must allow `NULL`. |
+| `set_default` | Sets the relationship field to its default value. | A default value must be configured. |
+| `do_nothing` | Leaves related records unchanged. | None |
+
+For example:
+
+```go
+type User struct {
+    // ...
+    Profile *Profile `orm:"null;rel(one);on_delete(set_null)"`
+    // ...
+}
+
+type Profile struct {
+    // ...
+    User *User `orm:"reverse(one)"`
+    // ...
+}
+```
+
+With this configuration, deleting a `Profile` sets the corresponding `User.Profile` relationship to `NULL`.
+
+#### Example
+
+Consider the following models:
+
+```go
+type User struct {
+    Id   int
+    Name string
+}
+
+type Post struct {
+    Id    int
+    Title string
+    User  *User `orm:"rel(fk)"`
+}
+```
+
+The `Post.User` field defines a foreign-key relationship to `User`.
+
+With the default `cascade` behavior, deleting a user also deletes the related posts:
+
+```go
+o.Filter("Id", 1).Delete()
+```
+
+If you want to preserve the posts, configure the relationship to use `set_null`:
+
+```go
+type Post struct {
+    Id    int
+    Title string
+    User  *User `orm:"rel(fk);null;on_delete(set_null)"`
+}
+```
+
+When the referenced user is deleted, the related `Post.User` fields are set to `NULL`.
+
+Alternatively, use `do_nothing` to leave related posts unchanged:
+
+```go
+type Post struct {
+    Id    int
+    Title string
+    User  *User `orm:"rel(fk);null;on_delete(do_nothing)"`
+}
+```
+
+This prevents the ORM from modifying the related posts when the user is deleted.

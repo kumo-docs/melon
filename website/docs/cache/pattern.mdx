@@ -1,0 +1,221 @@
+---
+title: Cache Pattern
+description: Cache patterns provided by the Melon cache module.
+---
+
+# Cache Pattern
+
+Melon provides several cache decorators and utilities to implement common caching patterns. These patterns help reduce database access, prevent cache stampedes, and mitigate cache penetration and cache avalanche.
+
+## Read Through
+
+Read Through loads data from the underlying data source when the cache does not contain the requested value. After loading, the value is written to the cache and returned to the caller.
+
+Use `NewReadThroughCache` to create a Read Through cache:
+
+```go
+func NewReadThroughCache(
+    cache Cache,
+    expiration time.Duration,
+    loadFunc func(ctx context.Context, key string) (any, error),
+) (Cache, error)
+```
+
+Example:
+
+```go
+cache, err := NewReadThroughCache(
+    memoryCache,
+    time.Minute,
+    func(ctx context.Context, key string) (any, error) {
+        return loadFromDatabase(ctx, key)
+    },
+)
+if err != nil {
+    return err
+}
+
+value, err := cache.Get(ctx, "user:1001")
+```
+
+When `Get` returns a nil value or an error, the decorator invokes `loadFunc`. If loading succeeds, the result is stored in the underlying cache using the configured expiration.
+
+If loading fails, the error is returned. If loading succeeds but writing to the cache fails, the loaded value and the cache write error are returned.
+
+## Write Through
+
+Write Through writes data to the persistent data source before updating the cache. This ensures that the cache is updated only after the persistence operation succeeds.
+
+Use `NewWriteThroughCache` to create a Write Through cache:
+
+```go
+func NewWriteThroughCache(
+    cache Cache,
+    fn func(ctx context.Context, key string, val any) error,
+) (*WriteThroughCache, error)
+```
+
+Example:
+
+```go
+cache, err := NewWriteThroughCache(
+    memoryCache,
+    func(ctx context.Context, key string, value any) error {
+        return saveToDatabase(ctx, key, value)
+    },
+)
+if err != nil {
+    return err
+}
+
+err = cache.Set(ctx, "user:1001", user, time.Minute)
+```
+
+The `Set` method first invokes the persistence function. If persistence succeeds, it writes the value to the underlying cache.
+
+If persistence fails, the cache is not updated. If persistence succeeds but the cache write fails, the persistent data may already have changed while the cache remains outdated. The decorator does not provide a distributed transaction between the two operations.
+
+## Random Expire
+
+Random Expire adds a random offset to cache expiration times. This helps prevent many cache entries from expiring simultaneously, reducing the risk of a cache avalanche.
+
+Use `NewRandomExpireCache` to wrap an existing cache:
+
+```go
+type RandomExpireCacheOption func(*RandomExpireCache)
+
+func WithRandomExpireOffsetFunc(
+    fn func() time.Duration,
+) RandomExpireCacheOption
+
+func NewRandomExpireCache(
+    adapter Cache,
+    opts ...RandomExpireCacheOption,
+) Cache
+```
+
+Example:
+
+```go
+cache := NewRandomExpireCache(memoryCache)
+
+err := cache.Put(ctx, "user:1001", user, time.Minute)
+```
+
+By default, the decorator adds an expiration offset of 3, 4, 5, 6, or 7 seconds.
+
+You can customize the offset function:
+
+```go
+cache := NewRandomExpireCache(
+    memoryCache,
+    WithRandomExpireOffsetFunc(func() time.Duration {
+        return time.Duration(rand.Int31n(100)) * time.Second
+    }),
+)
+```
+
+The resulting expiration is the original expiration plus the returned offset.
+
+## Singleflight
+
+Singleflight prevents concurrent requests for the same missing cache key from triggering duplicate data-loading operations.
+
+When multiple requests for the same key arrive concurrently, only one loading operation is executed. The other requests wait for its result.
+
+Use `NewSingleflightCache` to create a Singleflight cache:
+
+```go
+func NewSingleflightCache(
+    c Cache,
+    expiration time.Duration,
+    loadFunc func(ctx context.Context, key string) (any, error),
+) (Cache, error)
+```
+
+Example:
+
+```go
+cache, err := NewSingleflightCache(
+    memoryCache,
+    time.Minute,
+    func(ctx context.Context, key string) (any, error) {
+        return loadFromDatabase(ctx, key)
+    },
+)
+if err != nil {
+    return err
+}
+
+value, err := cache.Get(ctx, "user:1001")
+```
+
+When a cache lookup returns a nil value or an error, the decorator uses `singleflight` to coordinate loading operations for the same key.
+
+The coordination is scoped to a single `SingleflightCache` instance and process. It does not coordinate requests across different instances or application processes.
+
+## Bloom Filter
+
+A Bloom Filter can help prevent cache penetration by filtering requests for keys that are known not to exist.
+
+The Melon Bloom Filter cache decorator checks the filter after a cache miss. If the filter indicates that the key may exist, the decorator invokes the loading function. Otherwise, it returns the cache miss without loading data.
+
+The filter interface is:
+
+```go
+type BloomFilter interface {
+    Test(data string) bool
+    Add(data string)
+}
+```
+
+Use `NewBloomFilterCache` to create a Bloom Filter cache:
+
+```go
+func NewBloomFilterCache(
+    cache Cache,
+    ln func(ctx context.Context, key string) (any, error),
+    blm BloomFilter,
+    expiration time.Duration,
+) (*BloomFilterCache, error)
+```
+
+Example:
+
+```go
+cache, err := NewBloomFilterCache(
+    memoryCache,
+    func(ctx context.Context, key string) (any, error) {
+        return loadFromDatabase(ctx, key)
+    },
+    bloomFilter,
+    time.Minute,
+)
+if err != nil {
+    return err
+}
+
+value, err := cache.Get(ctx, "user:1001")
+```
+
+The lookup process is:
+
+1. The decorator first queries the underlying cache.
+2. If the cache returns an error other than `ErrKeyNotExist`, that error is returned directly.
+3. If the key is missing, the decorator calls `BloomFilter.Test`.
+4. If `Test` returns `false`, the loading function is not called and the cache miss is returned.
+5. If `Test` returns `true`, the loading function is called. A successful result is written to the underlying cache.
+
+A standard Bloom Filter may produce false positives: it may indicate that a key exists even when it does not. It does not produce false negatives when correctly maintained.
+
+The decorator does not automatically call `BloomFilter.Add`. The application is responsible for maintaining the filter when keys are created or updated.
+
+## Choosing a Pattern
+
+| Pattern | Primary purpose |
+| --- | --- |
+| Read Through | Load missing values from a data source and populate the cache. |
+| Write Through | Persist changes before updating the cache. |
+| Random Expire | Distribute cache expiration times to reduce simultaneous expiration. |
+| Singleflight | Deduplicate concurrent loads for the same key within one instance. |
+| Bloom Filter | Filter requests for keys that are known not to exist. |

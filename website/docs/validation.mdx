@@ -1,0 +1,221 @@
+---
+title: Validation
+description: Validate application data, collect validation errors, customize error messages, and define custom validators.
+---
+
+# Form Validation
+
+Melon's validation package provides data validation and error collection. It supports direct validation, struct-tag validation, localized error messages, and custom validation functions.
+
+## Localization
+
+To localize validation error messages, use the `SetDefaultMessage` function from the `validation` package.
+
+Keep format markers such as `%d` and `%s` in translated messages. They are replaced with values from the validation context.
+
+Default message templates are available in the `validation.MessageTmpls` variable.
+
+The following example customizes the default messages for Russian:
+
+```go
+import "github.com/kumo-go/melon/core/validation"
+
+func init() {
+    validation.SetDefaultMessage(map[string]string{
+        "Required":     "Должно быть заполнено",
+        "Min":          "Минимально допустимое значение %d",
+        "Max":          "Максимально допустимое значение %d",
+        "Range":        "Должно быть в диапазоне от %d до %d",
+        "MinSize":      "Минимально допустимая длина %d",
+        "MaxSize":      "Максимально допустимая длина %d",
+        "Length":       "Длина должна быть равна %d",
+        "Alpha":        "Должно состоять из букв",
+        "Numeric":      "Должно состоять из цифр",
+        "AlphaNumeric": "Должно состоять из букв или цифр",
+        "Match":        "Должно совпадать с %s",
+        "NoMatch":      "Не должно совпадать с %s",
+        "AlphaDash":    "Должно состоять из букв, цифр или символов (-_)",
+        "Email":        "Должно быть в правильном формате email",
+        "IP":           "Должен быть правильный IP адрес",
+        "Base64":       "Должно быть представлено в правильном формате base64",
+        "Mobile":       "Должно быть правильным номером мобильного телефона",
+        "Tel":          "Должно быть правильным номером телефона",
+        "Phone":        "Должно быть правильным номером телефона или мобильного телефона",
+        "ZipCode":      "Должно быть правильным почтовым индексом",
+    })
+}
+```
+
+## Examples
+
+### Direct validation
+
+Create a `Validation` value and call validation methods directly:
+
+```go
+import (
+    "log"
+
+    "github.com/kumo-go/melon/core/validation"
+)
+
+type User struct {
+    Name string
+    Age  int
+}
+
+func main() {
+    u := User{"man", 40}
+    valid := validation.Validation{}
+
+    valid.Required(u.Name, "name")
+    valid.MaxSize(u.Name, 15, "nameMax")
+    valid.Range(u.Age, 0, 18, "age")
+
+    if valid.HasErrors() {
+        for _, err := range valid.Errors {
+            log.Println(err.Key, err.Message)
+        }
+    }
+
+    // Check the result of an individual validation.
+    if v := valid.Max(u.Age, 140, "age"); !v.Ok {
+        log.Println(v.Error.Key, v.Error.Message)
+    }
+
+    // Customize an error message.
+    minAge := 18
+    valid.Min(u.Age, minAge, "age").Message("18+ only!!")
+
+    // Format an error message with a value.
+    valid.Min(u.Age, minAge, "age").Message("%d+", minAge)
+}
+```
+
+### Struct-tag validation
+
+You can define validation rules in the `valid` struct tag.
+
+Rules are separated by semicolons (`;`). Parameters are enclosed in parentheses and separated by commas. Regular expression patterns are enclosed in slashes (`/`).
+
+```go
+import (
+    "log"
+    "strings"
+
+    "github.com/kumo-go/melon/core/validation"
+)
+
+type user struct {
+    Id     int
+    Name   string `valid:"Required;Match(/^Bee.*/)"` // Must not be empty or start with Bee.
+    Age    int    `valid:"Range(1, 140)"`             // Must be between 1 and 140.
+    Email  string `valid:"Email;MaxSize(100)"`        // Must be a valid email address of at most 100 characters.
+    Mobile string `valid:"Mobile"`                    // Must be a valid mobile number.
+    IP     string `valid:"IP"`                        // Must be a valid IPv4 address.
+}
+
+// Implement validation.ValidFormer to perform custom validation
+// after the struct-tag rules have passed.
+func (u *user) Valid(v *validation.Validation) {
+    if strings.Contains(u.Name, "admin") {
+        v.SetError("Name", "Can't contain 'admin' in Name")
+    }
+}
+
+func main() {
+    valid := validation.Validation{}
+    u := user{
+        Name:   "Melon",
+        Age:    2,
+        Email:  "dev@beego.vip",
+    }
+
+    ok, err := valid.Valid(&u)
+    if err != nil {
+        // Handle the validation error.
+    }
+
+    if !ok {
+        for _, err := range valid.Errors {
+            log.Println(err.Key, err.Message)
+        }
+    }
+}
+```
+
+### Available struct-tag validators
+
+The following validators can be used in the `valid` struct tag:
+
+| Validator | Description |
+|---|---|
+| `Required` | Requires a non-zero value. The exact check depends on the value's type. |
+| `Min(min int)` | Minimum value. Supports `int`; other types are invalid. |
+| `Max(max int)` | Maximum value. Supports `int`; other types are invalid. |
+| `Range(min, max int)` | Requires an integer within the specified range. |
+| `MinSize(min int)` | Minimum length. Supports strings and slices. |
+| `MaxSize(max int)` | Maximum length. Supports strings and slices. |
+| `Length(length int)` | Requires an exact length. Supports strings and slices. |
+| `Alpha` | Allows alphabetic characters only. Supports strings. |
+| `Numeric` | Allows numeric characters only. Supports strings. |
+| `AlphaNumeric` | Allows alphabetic and numeric characters. Supports strings. |
+| `Match(pattern string)` | Matches a regular expression. Non-string values are converted to strings before matching. |
+| `AlphaDash` | Allows alphabetic characters, numbers, hyphens, and underscores. Supports strings. |
+| `Email` | Validates an email address. Supports strings. |
+| `IP` | Validates an IPv4 address. Supports strings. |
+| `Base64` | Validates Base64 encoding. Supports strings. |
+| `Mobile` | Validates a mobile phone number. Supports strings. |
+| `Tel` | Validates a telephone number. Supports strings. |
+| `Phone` | Validates a mobile or telephone number. Supports strings. |
+| `ZipCode` | Validates a postal code. Supports strings. |
+
+## Using labels
+
+By default, validation error messages use the struct field name. Add a `label` tag to provide a more readable field name.
+
+```go
+type User struct {
+    Age int `valid:"Required;Range(1, 140)" label:"age"`
+}
+```
+
+The resulting error message uses `age` instead of `Age`, for example:
+
+```text
+age Range is 1 to 140
+```
+
+## Custom validation
+
+Register a custom validator with `AddCustomFunc`. The function receives the validation context, the value being validated, and the field key.
+
+```go
+import (
+    "strings"
+
+    "github.com/kumo-go/melon/core/validation"
+)
+
+type user struct {
+    Address string `valid:"ChinaAddress"`
+}
+
+func registerValidators() {
+    _ = validation.AddCustomFunc(
+        "ChinaAddress",
+        func(v *validation.Validation, obj interface{}, key string) {
+            addr, ok := obj.(string)
+            if !ok {
+                return
+            }
+
+            if !strings.HasPrefix(addr, "China") {
+                v.AddError(key, "China address only")
+            }
+        },
+    )
+}
+```
+
+After registering the validator, use `ChinaAddress` in the `valid` tag to apply the custom rule.

@@ -1,0 +1,34 @@
+---
+title: Log Module
+description: Logging configuration, output adapters, and custom log formatting in Melon.
+---
+
+# Logging
+
+Melon's logging module provides structured logging with configurable output adapters. Applications can configure multiple output destinations and customize log formatting.
+
+Install the logging package:
+
+```shell
+go get github.com/kumo-go/melon/core/logs
+```
+
+## Basic Usage
+
+### General Usage
+
+Import the logging package:
+
+```go
+import (
+    "github.com/kumo-go/melon/core/logs"
+)
+```
+
+Create a logger with a buffer size of `10000`:
+
+```go
+log := logs.NewLogger(10000)
+```
+
+Configure an output adapter. A logger can write to multiple destinations.

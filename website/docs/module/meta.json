@@ -1,0 +1,10 @@
+{
+  "pages": [
+    "overview",
+    "registry",
+    "phases",
+    "lifecycle",
+    "types",
+    "developing"
+  ]
+}

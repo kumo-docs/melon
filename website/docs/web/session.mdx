@@ -1,0 +1,317 @@
+---
+title: Session
+description: Manage HTTP sessions, configure session storage, and implement custom session providers.
+---
+
+# Session
+
+Melon provides session management through its session package. Session data can be stored using different backend providers, and custom providers can be implemented through the session interfaces.
+
+The legacy documentation describes several built-in providers, including memory, cookie, file, MySQL, Redis, Couchbase, Memcached, and PostgreSQL. Provider availability and configuration depend on the implementations registered by the application.
+
+## Web Sessions
+
+The legacy Web API enables sessions through the global web configuration:
+
+```go
+web.BConfig.WebConfig.Session.SessionOn = true
+```
+
+The equivalent configuration-file setting is:
+
+```ini
+sessionon = true
+```
+
+Once sessions are enabled, controllers can access session data using the session helper methods:
+
+```go
+func (this *MainController) Get() {
+    v := this.GetSession("asta")
+    if v == nil {
+        this.SetSession("asta", 1)
+        this.Data["num"] = 0
+    } else {
+        this.SetSession("asta", v.(int)+1)
+        this.Data["num"] = v.(int)
+    }
+
+    this.TplName = "index.tpl"
+}
+```
+
+The legacy Web session API includes:
+
+- `SetSession(name string, value interface{})`
+- `GetSession(name string) interface{}`
+- `DelSession(name string)`
+- `SessionRegenerateID()`
+- `DestroySession()`
+
+You can also obtain the underlying session instance:
+
+```go
+sess := this.StartSession()
+defer sess.SessionRelease()
+```
+
+The session instance provides operations such as:
+
+- `Set()`
+- `Get()`
+- `Delete()`
+- `SessionID()`
+- `Flush()`
+
+Using the controller's session helper methods is generally preferable because the Web module manages the session lifecycle and resource release.
+
+### Session Configuration
+
+The legacy Web configuration exposes the following session settings:
+
+| Setting | Description |
+| --- | --- |
+| `SessionOn` | Enables or disables sessions. Disabled by default. |
+| `SessionProvider` | Selects the session storage provider. |
+| `SessionName` | Name of the session cookie. The legacy default is `melonsessionID`. |
+| `SessionGCMaxLifetime` | Maximum session lifetime in seconds. The legacy default is 3600 seconds. |
+| `SessionProviderConfig` | Provider-specific storage configuration. |
+| `SessionHashFunc` | Hash function used to generate session IDs. |
+| `SessionCookieLifeTime` | Expiration time of the session cookie. |
+
+These settings belong to the legacy Web configuration API. Check the current Melon Web module before using them in a new application.
+
+### Registering a Provider
+
+A provider implementation can be registered by importing its package for initialization:
+
+```go
+import _ "github.com/kumo-go/melon/server/web/session/mysql"
+```
+
+Only import a provider package when that implementation is available in the application.
+
+## Session Storage Providers
+
+The following sections describe the configuration formats used by the legacy providers. They are reference material, not a guarantee that every provider is included in the current Melon distribution.
+
+### File
+
+The legacy file provider uses a directory as its storage location:
+
+```go
+web.BConfig.WebConfig.Session.SessionProvider = "file"
+web.BConfig.WebConfig.Session.SessionProviderConfig = "./tmp"
+```
+
+### MySQL
+
+The legacy MySQL provider accepts a MySQL DSN:
+
+```go
+web.BConfig.WebConfig.Session.SessionProvider = "mysql"
+web.BConfig.WebConfig.Session.SessionProviderConfig = "username:password@protocol(address)/dbname?param=value"
+```
+
+The database must contain a session table. The legacy table definition is:
+
+```sql
+CREATE TABLE `session` (
+    `session_key` char(64) NOT NULL,
+    `session_data` blob,
+    `session_expiry` int(11) unsigned NOT NULL,
+    PRIMARY KEY (`session_key`)
+) ENGINE=MyISAM DEFAULT CHARSET=utf8;
+```
+
+For DSN details, see the [go-sql-driver/mysql documentation](https://github.com/go-sql-driver/mysql#dsn-data-source-name).
+
+### Redis
+
+The legacy Redis provider uses a Redis server address:
+
+```go
+web.BConfig.WebConfig.Session.SessionProvider = "redis"
+web.BConfig.WebConfig.Session.SessionProviderConfig = "127.0.0.1:6379"
+```
+
+### Memcached
+
+The legacy Memcached provider uses a Memcached server address:
+
+```go
+web.BConfig.WebConfig.Session.SessionProvider = "memcache"
+web.BConfig.WebConfig.Session.SessionProviderConfig = "127.0.0.1:7080"
+```
+
+### PostgreSQL
+
+The legacy PostgreSQL provider accepts a PostgreSQL connection string:
+
+```go
+web.BConfig.WebConfig.Session.SessionProvider = "postgresql"
+web.BConfig.WebConfig.Session.SessionProviderConfig = "postgres://pqgotest:password@localhost/pqgotest?sslmode=verify-full"
+```
+
+### Couchbase
+
+The legacy Couchbase provider accepts a server connection URL:
+
+```go
+web.BConfig.WebConfig.Session.SessionProvider = "couchbase"
+web.BConfig.WebConfig.Session.SessionProviderConfig = "http://bucketname:bucketpass@myserver:8091"
+```
+
+## Using Sessions Without the Web Module
+
+The session package can also be used independently of the Web module.
+
+Import the package:
+
+```go
+import "github.com/kumo-go/melon/server/web/session"
+```
+
+Declare a session manager:
+
+```go
+var globalSessions *session.Manager
+```
+
+Initialize the manager during application startup:
+
+```go
+func init() {
+    sessionConfig := &session.ManagerConfig{
+        CookieName:      "gosessionid",
+        EnableSetCookie: true,
+        Gclifetime:      3600,
+        Maxlifetime:     3600,
+        Secure:          false,
+        CookieLifeTime:  3600,
+        ProviderConfig:  "./tmp",
+    }
+
+    globalSessions, _ = session.NewManager("memory", sessionConfig)
+    go globalSessions.GC()
+}
+```
+
+The legacy `NewManager` API accepts a provider name and a configuration object.
+
+The configuration fields include:
+
+| Field | Description |
+| --- | --- |
+| `CookieName` | Name of the session ID cookie. |
+| `EnableSetCookie` | Whether the manager writes the session cookie. |
+| `Gclifetime` | Garbage collection interval. |
+| `Maxlifetime` | Session data expiration time on the server. |
+| `Secure` | Whether the cookie requires HTTPS. |
+| `SessionIDHashFunc` | Session ID generation function. The legacy default is SHA-1. |
+| `SessionIDHashKey` | Hash key. |
+| `CookieLifeTime` | Cookie expiration time on the client. Zero means the browser session lifetime. |
+| `ProviderConfig` | Provider-specific configuration. |
+
+### Working with a Session
+
+The following example illustrates the legacy session manager API:
+
+```go
+func login(w http.ResponseWriter, r *http.Request) {
+    sess, _ := globalSessions.SessionStart(w, r)
+    defer sess.SessionRelease(w)
+
+    username := sess.Get("username")
+
+    if r.Method == "GET" {
+        t, _ := template.ParseFiles("login.gtpl")
+        t.Execute(w, nil)
+    } else {
+        sess.Set("username", r.Form["username"])
+    }
+
+    _ = username
+}
+```
+
+The legacy manager provides these operations:
+
+- `SessionStart()` — Starts or retrieves a session for the current request.
+- `SessionDestroy()` — Destroys the current session.
+- `SessionRegenerateID()` — Generates a new session ID.
+- `GetActiveSession()` — Returns the number of active sessions.
+- `SetHashFunc()` — Sets the session ID generation function.
+- `SetSecure()` — Configures the Secure cookie option.
+
+The returned session object exposes the following methods:
+
+```go
+Set(ctx context.Context, key, value interface{}) error
+Get(ctx context.Context, key interface{}) interface{}
+Delete(ctx context.Context, key interface{}) error
+SessionID() string
+SessionRelease(ctx context.Context, w http.ResponseWriter)
+SessionReleaseIfPresent(ctx context.Context, w http.ResponseWriter)
+Flush(ctx context.Context) error
+```
+
+### Releasing Session Resources
+
+`SessionRelease` and `SessionReleaseIfPresent` release session resources.
+
+- `SessionReleaseIfPresent` releases resources only when a session exists. Not every provider supports this operation.
+- `SessionRelease` releases resources according to the provider's implementation.
+
+The legacy implementations differ in their release behavior. In particular, some SQL providers release resources only when a session exists, while the memory provider handles updates during `Set`, `Delete`, and `Flush`.
+
+Always follow the lifecycle requirements of the provider being used.
+
+## Provider Configuration Reference
+
+The legacy provider configuration formats include:
+
+- **MySQL:** Uses the MySQL DSN format. See the [go-sql-driver/mysql documentation](https://github.com/go-sql-driver/mysql#dsn-data-source-name).
+- **Redis:** Uses a comma-separated connection configuration containing the address, pool size, and password. For example: `127.0.0.1:6379,100,astaxie`.
+- **File:** Uses a directory path. The legacy implementation stores session files in a two-level directory structure based on the session ID.
+
+These formats are specific to the legacy implementations. Consult the corresponding provider implementation for the configuration supported by the version in use.
+
+## Creating a Custom Provider
+
+The legacy session architecture uses interfaces to separate session storage from session management. A custom provider can implement the storage interfaces and register itself with the session package.
+
+The following interfaces describe the legacy provider contract:
+
+```go
+// Store contains all data for one session.
+type Store interface {
+    Set(ctx context.Context, key, value interface{}) error
+    Get(ctx context.Context, key interface{}) interface{}
+    Delete(ctx context.Context, key interface{}) error
+    SessionID(ctx context.Context) string
+    SessionReleaseIfPresent(ctx context.Context, w http.ResponseWriter)
+    SessionRelease(ctx context.Context, w http.ResponseWriter)
+    Flush(ctx context.Context) error
+}
+
+// Provider manages session stores.
+type Provider interface {
+    SessionInit(ctx context.Context, gclifetime int64, config string) error
+    SessionRead(ctx context.Context, sid string) (Store, error)
+    SessionExist(ctx context.Context, sid string) (bool, error)
+    SessionRegenerate(ctx context.Context, oldsid, sid string) (Store, error)
+    SessionDestroy(ctx context.Context, sid string) error
+    SessionAll(ctx context.Context) int
+    SessionGC(ctx context.Context)
+}
+```
+
+After implementing the provider, the legacy registration mechanism registers it by name:
+
+```go
+func init() {
+    // ownadapter implements session.Provider.
+    session.Register("own", ownadapter)
+}
+```

@@ -1,0 +1,79 @@
+---
+title: Web Module
+description: Start a web server and configure its listening address programmatically.
+---
+
+# Web Module
+
+The web module uses programmatic configuration by default and does not depend on configuration files. For parameters that can be configured through files, see the [configuration documentation](./config.md) and its examples.
+
+## Quick Start
+
+Starting a web server requires only a call to `web.Run()`:
+
+```go
+import (
+    "github.com/kumo-go/melon/server/web"
+)
+
+func main() {
+    // Start the web server on the default port, 8080.
+    web.Run()
+}
+```
+
+The server listens on port `8080` by default. Make sure the port is available before starting the server.
+
+For a working example, see the [Web server example](https://github.com/kumo-go/melon/tree/master).
+
+## Basic Usage
+
+### Port
+
+To specify a listening port, pass the address to `web.Run()`:
+
+```go
+import (
+    "github.com/kumo-go/melon/server/web"
+)
+
+func main() {
+    // Start the web server on port 8081.
+    web.Run(":8081")
+}
+```
+
+### Host and Port
+
+You can specify both the host and port:
+
+```go
+import (
+    "github.com/kumo-go/melon/server/web"
+)
+
+func main() {
+    web.Run("localhost:8081")
+
+    // Or use an IP address.
+    web.Run("127.0.0.1:8081")
+}
+```
+
+If you specify only the host, the server uses the default port `8080`:
+
+```go
+import (
+    "github.com/kumo-go/melon/server/web"
+)
+
+func main() {
+    // Listen on localhost:8080.
+    web.Run("localhost")
+}
+```
+
+## Reference
+
+- [Register Routers](./router/README.md)
+

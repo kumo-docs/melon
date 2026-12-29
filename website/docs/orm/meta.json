@@ -1,0 +1,14 @@
+{
+  "pages": [
+    "start",
+    "cmd",
+    "db",
+    "migrations",
+    "model",
+    "crud",
+    "query_builder",
+    "query_m2m",
+    "query_seter",
+    "raw_seter"
+  ]
+}

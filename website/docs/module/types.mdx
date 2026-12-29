@@ -1,0 +1,135 @@
+---
+title: Module Types
+description: Understand module type classification and how it relates to module capabilities, phase participation, and lifecycle.
+---
+
+# Module Types
+
+Melon's module system uses `module.Type` to identify the functional category of a module.
+
+A module type describes **what capability a module provides**. It is independent of the module's lifecycle, dependency relationships, and request-processing phase participation.
+
+This separation allows the framework to manage different kinds of modules through one common `module.Module` contract.
+
+## The Type definition
+
+The foundation module package defines `Type` as an unsigned integer:
+
+```go
+type Type uint8
+```
+
+The `Module` interface exposes the type through:
+
+```go
+Type() Type
+```
+
+The framework and higher-level packages can define type constants for their respective module categories.
+
+For example, the Web module package defines its own Web module type:
+
+```go
+const WebType module.Type = 1
+```
+
+A module returns its category through its implementation:
+
+```go
+func (m *MyModule) Type() module.Type {
+    return MyModuleType
+}
+```
+
+Use the type definitions provided by the package that owns the module category. Avoid assigning arbitrary values that could conflict with other framework module types.
+
+## Type is independent of phase participation
+
+A module's type does not determine whether it participates in request processing.
+
+These concerns are represented separately:
+
+| Concern | API | Responsibility |
+| --- | --- | --- |
+| Functional category | `Type()` | Identifies the module's capability category. |
+| Static phase participation | `Phases()` | Declares the phases and participation modes. |
+| Runtime phase activity | `ActiveMode()` | Reports whether the module is active in a phase. |
+| Dependency ordering | `Dependencies()` | Declares which modules must be initialized first. |
+| Lifecycle | `Initialize()` / `Finalize()` | Manages module resources. |
+
+For example, two modules can have different types but participate in the same phase. Modules of the same type can also participate in different phases or provide capabilities without entering an executable phase chain.
+
+Do not use `Type()` as a substitute for `Phases()` or `Dependencies()`.
+
+## Foundation modules and higher-level modules
+
+The `module` package defines the common module contract and Registry. It does not require every module to provide HTTP functionality.
+
+Higher-level framework packages can extend the foundation contract with capabilities specific to their domain.
+
+For example, the Web layer defines a Web module contract that embeds `module.Module` and adds Web-specific declarations:
+
+```go
+type WebModule interface {
+    module.Module
+
+    Controllers() []Controllers
+    Filters() []FilterRule
+    FilterChains() []FilterChainRule
+    MiddleWares() []MiddleWare
+}
+```
+
+This means a Web module retains all foundation module responsibilities while also exposing its Web integration points.
+
+The distinction is architectural:
+
+- `module.Module` defines the common framework contract.
+- `module.Type` identifies a module category.
+- Higher-level interfaces define additional capabilities for their respective framework layers.
+
+## Implementing a module type
+
+A concrete module should return the type constant belonging to its category.
+
+A simplified example:
+
+```go
+type MyModule struct {
+    token *module.LockToken
+}
+
+func (m *MyModule) Name() string {
+    return "my-module"
+}
+
+func (m *MyModule) Type() module.Type {
+    return MyModuleType
+}
+
+func (m *MyModule) SetToken(token *module.LockToken) {
+    m.token = token
+}
+```
+
+The remaining methods required by `module.Module` must also be implemented, including phase declarations, dependencies, lifecycle callbacks, runtime activity, and configuration triggers.
+
+If the module belongs to a higher-level category, implement that layer's extended interface as well.
+
+## Design guidelines
+
+When defining or using module types:
+
+- Use a type constant owned by the package defining the category.
+- Keep type classification separate from phase declarations.
+- Do not infer module execution behavior from its type.
+- Use interface composition when a higher-level module needs additional capabilities.
+- Keep the foundation `module.Module` contract independent of Web-specific concerns.
+
+## Related topics
+
+- [Module Overview](./overview)
+- [Module and Registry](./registry)
+- [Execution Phases](./phases)
+- [Module Lifecycle](./lifecycle)
+- [Developing Modules](./developing)
