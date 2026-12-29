@@ -1,0 +1,41 @@
+{
+  "name": "website",
+  "version": "0.0.0",
+  "private": true,
+  "scripts": {
+    "kumodocs": "kumodocs",
+    "start": "kumodocs start",
+    "build": "kumodocs build",
+    "swizzle": "kumodocs swizzle",
+    "deploy": "kumodocs deploy",
+    "clear": "kumodocs clear",
+    "serve": "kumodocs serve",
+    "write-translations": "kumodocs write-translations",
+    "write-heading-ids": "kumodocs write-heading-ids",
+    "typecheck": "tsc"
+  },
+  "dependencies": {
+    "@kumodocs/core": "0.6.8",
+    "@kumodocs/preset-classic": "0.6.8",
+    "@mdx-js/react": "^3.1.1",
+    "clsx": "^2.1.1",
+    "prism-react-renderer": "^2.4.1",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "@kumodocs/plugin-content-docs": "0.6.8"
+  },
+  "devDependencies": {
+    "@kumodocs/module-type-aliases": "0.6.8",
+    "@kumodocs/tsconfig": "0.6.8",
+    "@kumodocs/types": "0.6.8",
+    "@types/node": "^26.6.1",
+    "@types/react": "^19.3.3",
+    "typescript": "~7.1.2"
+  },
+  "browserslist": [
+    "baseline widely available"
+  ],
+  "engines": {
+    "node": ">=26.15.1"
+  }
+}
